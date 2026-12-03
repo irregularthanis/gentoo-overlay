@@ -86,6 +86,8 @@ This part depends on your boot loader. The commands below are for **GRUB with Ge
 
    Add modules your `grub.cfg` needs that aren't listed (check its `insmod` lines). Root on Btrfs, LVM or LUKS needs `btrfs`, `lvm` or `cryptodisk luks2`.
 
+   `grub-install` also replaces the module folder (`/boot/grub/x86_64-efi/`). If a module from an older GRUB was still there, `grub.cfg` may now print `error: file '/grub/x86_64-efi/<module>.mod' not found` at startup and then continue. With GRUB 2.16 this happens with `efi_uga`, a legacy video driver that GRUB no longer ships and that `grub-mkconfig` still loads after `efi_gop`. It is harmless.
+
 3. **Sign GRUB and your kernels.** `-s` adds them to sbctl's list, so `sbctl sign-all` can re-sign them later.
 
    ```sh
