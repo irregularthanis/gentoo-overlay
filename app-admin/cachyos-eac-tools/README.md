@@ -31,7 +31,7 @@ Before copying anything, `setup`, `sync` and `sync-loader` check that the kernel
 
 ## Example output
 
-Real output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU).
+Output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU). The final summary lines of `status`, and the "from the normal boot" example, are written from the tool's messages rather than copied from a run.
 
 ### `cachyos-eac setup`
 
