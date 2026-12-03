@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# cachyos-eac: manage a separate Easy Anti-Cheat Linux v2 boot entry that runs
+# the unmodified, CachyOS-signed linux-cachyos-eac kernel on a non-CachyOS
+# system, started by the CachyOS-signed systemd-boot.
+#
+# Firmware keys are never changed by this tool; see the overlay README.
+
+set -euo pipefail
+
+CONF=/etc/cachyos-eac.conf
+CA=/usr/share/cachyos-eac/cachyos-eac-ca.crt
+SDBOOT=/usr/lib/cachyos-eac/systemd-bootx64.efi.signed
+LABEL="Easy Anti-Cheat (CachyOS kernel)"
+EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
+EAC_OPTS=(lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0
+          module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1)
+# Options from the running command line that would conflict with EAC_OPTS
+DROP_OPTS=(BOOT_IMAGE initrd lockdown lsm security iommu iommu.passthrough amd_iommu
+           intel_iommu module.sig_enforce sysctl.kernel.kexec_load_disabled)
+
+# Settings that /etc/cachyos-eac.conf may override
+ESP=""
+CMDLINE=""
+DRACUT_ARGS=()
+# shellcheck source=/dev/null
+[[ -r $CONF ]] && . "$CONF"
+
+die() { echo "cachyos-eac: $*" >&2; exit 1; }
+need_root() { [[ $(id -u) -eq 0 ]] || die "must be run as root"; }
+
+usage() {
+	cat <<-EOF
+	Usage: cachyos-eac <command>
+
+	  setup         copy the signed systemd-boot, kernel and initramfs to the ESP,
+	                write the loader entry and create a firmware boot entry
+	  sync [KV]     rebuild the initramfs for the newest (or given) EAC kernel
+	                and update the copy on the ESP
+	  sync-loader   update the signed systemd-boot on the ESP
+	  boot          boot the EAC entry once (sets BootNext) and reboot
+	  status        check this boot against the EAC Linux v2 requirements
+	  is-set-up     exit 0 if setup has been run
+	  remove        remove the EAC files from the ESP and the firmware entry
+
+	Settings: $CONF (ESP=, CMDLINE=, DRACUT_ARGS=())
+	EOF
+}
+
+find_esp() {
+	local p
+	if [[ -n $ESP ]]; then
+		[[ -d $ESP/EFI ]] || die "ESP=$ESP from $CONF has no EFI directory (not mounted?)"
+		echo "$ESP"; return
+	fi
+	for p in /efi /boot/efi /boot; do
+		if [[ $(findmnt -no FSTYPE "$p" 2>/dev/null) == vfat && -d $p/EFI ]]; then
+			echo "$p"; return
+		fi
+	done
+	die "no mounted ESP found; mount it or set ESP= in $CONF"
+}
+
+machine_id() { [[ -s /etc/machine-id ]] || die "/etc/machine-id is missing"; cat /etc/machine-id; }
+
+newest_kv() {
+	local kv
+	kv=$(find /lib/modules -mindepth 1 -maxdepth 1 -name '*-cachyos-eac' -printf '%f\n' | sort -V | tail -n1)
+	[[ -n $kv && -f /lib/modules/$kv/vmlinuz ]] || die "no linux-cachyos-eac kernel installed"
+	echo "$kv"
+}
+
+# The running command line without options that conflict, then the EAC options
+eac_cmdline() {
+	local opt key keep out=()
+	local src=${CMDLINE:-$(</proc/cmdline)}
+	for opt in $src; do
+		key=${opt%%=*} keep=1
+		for d in "${DROP_OPTS[@]}"; do [[ $key == "$d" ]] && keep=0; done
+		[[ $keep -eq 1 ]] && out+=("$opt")
+	done
+	[[ " ${out[*]} " == *" root="* ]] || die "no root= in the command line; set CMDLINE= in $CONF"
+	echo "${out[*]} ${EAC_OPTS[*]}"
+}
+
+entry_dir() { echo "$1/$(machine_id)/linux-cachyos-eac"; }
+
+is_set_up() { local esp; esp=$(find_esp 2>/dev/null) || return 1; [[ -f $esp/loader/entries/cachyos-eac.conf ]]; }
+
+count_sigs() { sbverify --list "$1" 2>/dev/null | grep -c '^signature' || true; }
+
+check_cachyos_only() {
+	local n
+	sbverify --cert "$CA" "$1" >/dev/null 2>&1 || die "$1 is not signed by the CachyOS EAC CA"
+	n=$(count_sigs "$1")
+	[[ $n -eq 1 ]] || die "$1 has $n signatures; EAC needs the CachyOS signature only"
+}
+
+cmd_sync_loader() {
+	need_root
+	local esp dir
+	esp=$(find_esp); dir=$esp/EFI/cachyos-eac
+	check_cachyos_only "$SDBOOT"
+	install -d "$dir"
+	install -m644 "$SDBOOT" "$dir/systemd-bootx64.efi.new"
+	mv -f "$dir/systemd-bootx64.efi.new" "$dir/systemd-bootx64.efi"
+	echo "Updated $dir/systemd-bootx64.efi"
+}
+
+cmd_sync() {
+	need_root
+	local kv=${1:-} esp dir tmp
+	[[ -n $kv ]] || kv=$(newest_kv)
+	[[ -f /lib/modules/$kv/vmlinuz ]] || die "kernel $kv is not installed"
+	check_cachyos_only "/lib/modules/$kv/vmlinuz"
+	esp=$(find_esp); dir=$(entry_dir "$esp")
+
+	tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+	echo "Building initramfs for $kv"
+	dracut --force --kver "$kv" "${DRACUT_ARGS[@]}" "$tmp/initramfs" >/dev/null
+
+	install -d "$dir"
+	install -m644 "/lib/modules/$kv/vmlinuz" "$dir/vmlinuz.new"
+	install -m644 "$tmp/initramfs" "$dir/initramfs.new"
+	mv -f "$dir/vmlinuz.new" "$dir/vmlinuz"
+	mv -f "$dir/initramfs.new" "$dir/initramfs"
+
+	install -d "$esp/loader/entries"
+	printf 'title   %s\nversion %s\nlinux   /%s/linux-cachyos-eac/vmlinuz\ninitrd  /%s/linux-cachyos-eac/initramfs\noptions %s\n' \
+		"$LABEL" "$kv" "$(machine_id)" "$(machine_id)" "$(eac_cmdline)" > "$esp/loader/entries/cachyos-eac.conf"
+	echo "Updated $dir and loader/entries/cachyos-eac.conf ($kv)"
+}
+
+firmware_entry() {
+	efibootmgr | grep -F "$LABEL" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1
+}
+
+cmd_setup() {
+	need_root
+	local esp src disk part
+	for c in dracut efibootmgr sbverify findmnt; do command -v $c >/dev/null || die "$c is missing"; done
+	esp=$(find_esp)
+	cmd_sync_loader
+	cmd_sync
+	if [[ -z $(firmware_entry) ]]; then
+		src=$(findmnt -no SOURCE "$esp")
+		disk=/dev/$(lsblk -no PKNAME "$src")
+		part=$(cat "/sys/class/block/${src##*/}/partition")
+		# --create-only leaves BootOrder alone: the normal boot stays the default
+		efibootmgr --quiet --create-only --disk "$disk" --part "$part" \
+			--label "$LABEL" --loader '\EFI\cachyos-eac\systemd-bootx64.efi'
+		echo "Created firmware boot entry \"$LABEL\" (not in BootOrder)"
+	fi
+	echo "Setup done. Enroll the CachyOS EAC CA and enable Secure Boot (see README), then: cachyos-eac boot"
+}
+
+cmd_boot() {
+	need_root
+	local num
+	is_set_up || die "run cachyos-eac setup first"
+	num=$(firmware_entry); [[ -n $num ]] || die "no firmware entry \"$LABEL\""
+	efibootmgr --quiet --bootnext "$num"
+	echo "BootNext set to $num; rebooting"
+	systemctl reboot
+}
+
+cmd_remove() {
+	need_root
+	local esp num
+	esp=$(find_esp)
+	rm -rf "$(entry_dir "$esp")" "$esp/EFI/cachyos-eac" "$esp/loader/entries/cachyos-eac.conf"
+	num=$(firmware_entry)
+	[[ -n $num ]] && efibootmgr --quiet --delete-bootnum --bootnum "$num"
+	echo "Removed the EAC files and firmware entry"
+}
+
+# ---- status ---------------------------------------------------------------
+
+fails=0 warns=0
+pass() { echo "[ OK ] $*"; }
+fail() { echo "[FAIL] $*"; fails=$((fails + 1)); }
+warn() { echo "[WARN] $*"; warns=$((warns + 1)); }
+
+efivar_byte() {
+	local f=/sys/firmware/efi/efivars/$1-$EFI_GLOBAL
+	[[ -r $f ]] && od -An -tu1 -j4 -N1 "$f" | tr -d ' '
+}
+
+opt_set() { tr ' ' '\n' </proc/cmdline | grep "^${1%%=*}=" | tail -n1 | grep -qxF "$1"; }
+
+cmd_status() {
+	need_root
+	local esp kv n f der
+
+	[[ $(efivar_byte SecureBoot) == 1 ]] && pass "Secure Boot is enabled" || fail "Secure Boot is disabled"
+	[[ $(efivar_byte SetupMode) == 0 ]] && pass "Setup Mode is off" || fail "Firmware is in Setup Mode"
+
+	if [[ $(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null) == 2 ]]; then
+		pass "TPM 2.0 present"
+		[[ -d /sys/class/tpm/tpm0/pcr-sha256 ]] && pass "SHA-256 PCR bank active" || fail "SHA-256 PCR bank inactive"
+	else
+		fail "No TPM 2.0"
+	fi
+
+	[[ -r $CA ]] || { fail "$CA missing (app-crypt/cachyos-eac-signing-key)"; summary; }
+	der=$(mktemp); trap 'rm -f "$der"' EXIT
+	openssl x509 -in "$CA" -outform DER -out "$der"
+	if command -v sbctl >/dev/null; then
+		local d k found=0; d=$(mktemp -d)
+		if sbctl export-enrolled-keys --dir "$d" >/dev/null 2>&1; then
+			for k in "$d"/DB/*.der; do
+				[[ -f $k ]] && cmp -s "$k" "$der" && found=1
+			done
+		fi
+		rm -rf "$d"
+		[[ $found -eq 1 ]] && pass "CachyOS EAC CA is enrolled in db" || fail "CachyOS EAC CA is not enrolled in db"
+	else
+		warn "sbctl missing, db not checked"
+	fi
+
+	esp=$(find_esp 2>/dev/null) || { fail "No ESP found"; summary; }
+	for f in "$esp/EFI/cachyos-eac/systemd-bootx64.efi" "$(entry_dir "$esp")/vmlinuz"; do
+		if [[ ! -f $f ]]; then fail "$f missing (cachyos-eac setup)"; continue; fi
+		n=$(count_sigs "$f")
+		if sbverify --cert "$CA" "$f" >/dev/null 2>&1 && [[ $n -eq 1 ]]; then
+			pass "$f: CachyOS signature only"
+		else
+			fail "$f: not signed by CachyOS alone ($n signatures)"
+		fi
+	done
+
+	kv=$(uname -r)
+	if [[ $kv != *-cachyos-eac ]]; then
+		echo; echo "Not running the EAC kernel; boot it with: cachyos-eac boot"
+		summary
+	fi
+
+	for o in "${EAC_OPTS[@]}"; do opt_set "$o" && pass "$o" || fail "$o missing from the command line"; done
+	grep -q '\[integrity\]' /sys/kernel/security/lockdown && pass "Lockdown: integrity" || fail "Lockdown is not integrity"
+	grep -qw bpf /sys/kernel/security/lsm && pass "BPF LSM active" || fail "BPF LSM inactive"
+	[[ $(cat /sys/module/module/parameters/sig_enforce) == Y ]] && pass "Module signatures enforced" || fail "Module signatures not enforced"
+	[[ $(cat /proc/sys/kernel/kexec_load_disabled) == 1 ]] && pass "kexec disabled" || fail "kexec enabled"
+	[[ -r /sys/kernel/btf/vmlinux ]] && pass "BTF available" || fail "BTF unavailable"
+
+	local g bypass=()
+	if ! compgen -G '/sys/kernel/iommu_groups/*/type' >/dev/null; then
+		fail "IOMMU disabled"
+	else
+		for g in /sys/kernel/iommu_groups/*; do
+			[[ $(cat "$g/type") == identity ]] || continue
+			local dev amdgpu=0
+			for dev in "$g"/devices/*; do
+				[[ $(cat "$dev/vendor") == 0x1002 && $(cat "$dev/class") == 0x03* ]] && amdgpu=1
+			done
+			if [[ $amdgpu -eq 1 ]]; then warn "IOMMU group ${g##*/} (AMD GPU) is identity-mapped (kernel default)"
+			else bypass+=("${g##*/}"); fi
+		done
+		[[ ${#bypass[@]} -eq 0 ]] && pass "IOMMU translating" || fail "IOMMU bypassed by groups: ${bypass[*]}"
+	fi
+
+	if command -v tpm2_eventlog >/dev/null; then
+		local hex
+		hex=$(xxd -p "$der" | tr -d '\n')
+		if tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements 2>/dev/null |
+		   awk '/EV_EFI_VARIABLE_AUTHORITY/{f=1} f&&/VariableData:/{print $2; f=0}' | tr -d '"' | grep -qiF "$hex"; then
+			pass "Boot verified by the CachyOS EAC CA (PCR 7 event log)"
+		else
+			fail "PCR 7 event log does not show the CachyOS EAC CA verifying this boot"
+		fi
+	else
+		warn "tpm2_eventlog missing (app-crypt/tpm2-tools), PCR 7 not checked"
+	fi
+	summary
+}
+
+summary() {
+	echo
+	if [[ $fails -gt 0 ]]; then echo "$fails check(s) failed"
+	elif [[ $warns -gt 0 ]]; then echo "No failures, $warns warning(s)"
+	else echo "All checks passed"; fi
+	exit $((fails > 0))
+}
+
+case ${1:-} in
+	setup) cmd_setup ;;
+	sync) cmd_sync "${2:-}" ;;
+	sync-loader) cmd_sync_loader ;;
+	boot) cmd_boot ;;
+	status) cmd_status ;;
+	is-set-up) is_set_up ;;
+	remove) cmd_remove ;;
+	-h|--help|help|"") usage ;;
+	*) usage; exit 1 ;;
+esac

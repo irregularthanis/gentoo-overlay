@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>343663069+irregularthanis@users.noreply.github.com</email>
+		<name>irregularthanis</name>
+	</maintainer>
+	<use>
+		<flag name="x86-64-v3">Use the CachyOS build for x86-64-v3 CPUs (AVX2; Haswell, Zen and newer)</flag>
+	</use>
+</pkgmetadata>

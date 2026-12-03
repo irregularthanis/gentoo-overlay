@@ -1,0 +1,34 @@
+# Copyright 2026 cachyos-eac overlay contributors
+# Distributed under the terms of the GNU General Public License v2
+
+EAPI=8
+
+inherit unpacker
+
+# CachyOS version 262.2_1-1 maps to 262.2.1_p1
+MY_PV="$(ver_cut 1-2)_$(ver_cut 3)-${PV##*_p}"
+
+DESCRIPTION="systemd-boot EFI binary signed by CachyOS for Easy Anti-Cheat Linux v2"
+HOMEPAGE="https://wiki.cachyos.org/configuration/easy_anti_cheat/"
+SRC_URI="https://mirror.cachyos.org/repo/x86_64/cachyos/systemd-boot-cachyos-signed-${MY_PV}-x86_64.pkg.tar.zst -> ${P}.tar.zst"
+S="${WORKDIR}"
+
+LICENSE="LGPL-2.1+"
+SLOT="0"
+KEYWORDS="-* ~amd64"
+
+RESTRICT="strip binchecks"
+QA_PREBUILT="*"
+
+BDEPEND="$(unpacker_src_uri_depends)"
+
+src_install() {
+	insinto /usr/lib/cachyos-eac
+	doins usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed
+}
+
+pkg_postinst() {
+	if command -v cachyos-eac >/dev/null && cachyos-eac is-set-up; then
+		cachyos-eac sync-loader || ewarn "Updating systemd-boot on the ESP failed"
+	fi
+}

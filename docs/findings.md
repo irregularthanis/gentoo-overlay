@@ -69,4 +69,4 @@ As of 2026-12-03, Epic's published list of well-known keys does not name the Cac
 
 - How the Epic Games Launcher installs its anti-cheat systemd service and polkit policy outside CachyOS, Fedora and Ubuntu.
 - Whether dracut's default module set covers every root and storage setup.
-- The license for porting `eac-setup` and `eac-status`: cachyos-settings is labelled `GPL-1.0-only` in its package metadata. The overlay's own tools may need to be a clean reimplementation.
+- ~~The license for porting `eac-setup` and `eac-status`~~. Resolved: `cachyos-eac` is a new implementation under GPL-2.0, not a port.
