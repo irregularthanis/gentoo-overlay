@@ -27,7 +27,7 @@ All packages are keyworded `~amd64`.
 | `app-crypt/cachyos-eac-signing-key` | CachyOS EAC CA certificate |
 | `app-admin/cachyos-eac-tools` | `cachyos-eac`: sets up and checks the EAC boot entry |
 
-The EAC packages let you play Easy Anti-Cheat Linux v2 games such as Fortnite from a separate boot entry. They are experimental and not affiliated with CachyOS, Epic Games or Gentoo. Read [docs/cachyos-eac.md](docs/cachyos-eac.md) before installing them: setting them up involves Secure Boot and firmware key changes. The investigation behind them is in [docs/findings.md](docs/findings.md).
+The EAC packages let you play Easy Anti-Cheat Linux v2 games such as Fortnite from a separate boot entry. They are experimental and not affiliated with CachyOS, Epic Games or Gentoo. Read [CACHYOS-EAC.md](CACHYOS-EAC.md) before installing them: setting them up involves Secure Boot and firmware key changes. The investigation behind them is in [CACHYOS-EAC-FINDINGS.md](CACHYOS-EAC-FINDINGS.md).
 
 ## Maintenance
 

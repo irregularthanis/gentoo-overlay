@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# pass() and fail() always return 0, so "test && pass || fail" is safe here
+# shellcheck disable=SC2015
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # cachyos-eac: manage a separate Easy Anti-Cheat Linux v2 boot entry that runs
@@ -14,6 +16,8 @@ CA=/usr/share/cachyos-eac/cachyos-eac-ca.crt
 SDBOOT=/usr/lib/cachyos-eac/systemd-bootx64.efi.signed
 LABEL="Easy Anti-Cheat (CachyOS kernel)"
 EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
+# The commas are part of the lsm= value
+# shellcheck disable=SC2054
 EAC_OPTS=(lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0
           module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1)
 # Options from the running command line that would conflict with EAC_OPTS

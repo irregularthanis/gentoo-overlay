@@ -5,6 +5,9 @@
 		<email>evil.arthanis@gmail.com</email>
 		<name>irregularthanis</name>
 	</maintainer>
+	<upstream>
+		<remote-id type="github">CachyOS/linux-cachyos</remote-id>
+	</upstream>
 	<use>
 		<flag name="x86-64-v3">Use the CachyOS build for x86-64-v3 CPUs (AVX2; Haswell, Zen and newer)</flag>
 	</use>

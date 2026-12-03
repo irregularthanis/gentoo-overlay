@@ -3,7 +3,7 @@
 
 EAPI=8
 
-DESCRIPTION="Set up and check an Easy Anti-Cheat Linux v2 boot entry with the CachyOS-signed kernel"
+DESCRIPTION="Set up and check an Easy Anti-Cheat Linux v2 boot entry"
 HOMEPAGE="https://github.com/irregularthanis/gentoo-overlay"
 S="${WORKDIR}"
 

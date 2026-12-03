@@ -5,4 +5,7 @@
 		<email>evil.arthanis@gmail.com</email>
 		<name>irregularthanis</name>
 	</maintainer>
+	<upstream>
+		<remote-id type="github">irregularthanis/gentoo-overlay</remote-id>
+	</upstream>
 </pkgmetadata>
