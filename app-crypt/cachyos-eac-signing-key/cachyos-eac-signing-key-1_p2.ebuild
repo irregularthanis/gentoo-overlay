@@ -1,4 +1,4 @@
-# Copyright 2026 cachyos-eac overlay contributors
+# Copyright 2026 irregularthanis
 # Distributed under the terms of the GNU General Public License v2
 
 EAPI=8

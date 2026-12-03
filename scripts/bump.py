@@ -41,7 +41,7 @@ PACKAGES = {
 
 def mirror_has(url):
     req = urllib.request.Request(url, method="HEAD",
-                                 headers={"User-Agent": "cachyos-eac-overlay-bump"})
+                                 headers={"User-Agent": "irregularthanis-overlay-bump"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
             return r.status == 200
@@ -77,7 +77,7 @@ def prune(cp, current_pv, dry):
 def repo_versions(repo):
     name = repo.rsplit("/", 1)[1]
     req = urllib.request.Request(f"{MIRROR}/{repo}/{name}.db",
-                                 headers={"User-Agent": "cachyos-eac-overlay-bump"})
+                                 headers={"User-Agent": "irregularthanis-overlay-bump"})
     with urllib.request.urlopen(req, timeout=60) as r:
         data = r.read()
     out = {}

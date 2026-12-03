@@ -1,10 +1,10 @@
-# Copyright 2026 cachyos-eac overlay contributors
+# Copyright 2026 irregularthanis
 # Distributed under the terms of the GNU General Public License v2
 
 EAPI=8
 
 DESCRIPTION="Set up and check an Easy Anti-Cheat Linux v2 boot entry with the CachyOS-signed kernel"
-HOMEPAGE="https://github.com/irregularthanis/cachyos-eac-overlay"
+HOMEPAGE="https://github.com/irregularthanis/gentoo-overlay"
 S="${WORKDIR}"
 
 LICENSE="GPL-2"
