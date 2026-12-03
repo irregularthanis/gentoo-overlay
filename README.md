@@ -25,7 +25,7 @@ All packages are keyworded `~amd64`.
 | [`sys-kernel/cachyos-eac-kernel-bin`](#sys-kernelcachyos-eac-kernel-bin) | 7.3.7_p2 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](#sys-bootsystemd-boot-cachyos-signed-bin) | 262.2.1_p1 | systemd-boot signed by CachyOS |
 | [`app-crypt/cachyos-eac-signing-key`](#app-cryptcachyos-eac-signing-key) | 1_p2 | CachyOS EAC CA certificate |
-| [`app-admin/cachyos-eac-tools`](#app-admincachyos-eac-tools) | 0.4 | Sets up and checks the EAC boot entry |
+| [`app-admin/cachyos-eac-tools`](#app-admincachyos-eac-tools) | 0.5 | Sets up and checks the EAC boot entry |
 
 ### Easy Anti-Cheat (CachyOS EAC kernel)
 

@@ -122,11 +122,52 @@ is_set_up() {
 
 count_sigs() { sbverify --list "$1" 2>/dev/null | grep -c '^signature' || true; }
 
+# signed_by_ca FILE: exit 0 if FILE carries exactly one Authenticode signature
+# and that signature was made by a certificate issued by the CachyOS EAC CA.
+#
+# sbverify --cert alone is not enough: sbverify 0.9.5 accepts an unrelated
+# --cert when the signature embeds its own intermediate certificates (as
+# Microsoft-signed files do). So sbverify only checks integrity here (the image
+# hash matches the signature), and openssl checks who signed it.
+signed_by_ca() {
+	local file=$1 tmp c d s i leaf="" leaves=0 issuers
+	[[ $(count_sigs "$file") -eq 1 ]] || return 1
+	sbverify --cert "$CA" "$file" >/dev/null 2>&1 || return 1
+
+	tmp=$(mktemp -d)
+	if ! sbattach --detach "$tmp/sig.p7" "$file" >/dev/null 2>&1 ||
+	   ! openssl pkcs7 -inform DER -in "$tmp/sig.p7" -print_certs -out "$tmp/chain.pem" 2>/dev/null; then
+		rm -rf "$tmp"; return 1
+	fi
+	awk -v d="$tmp" '/BEGIN CERT/{n++; out=d "/cert" n ".pem"} out{print > out} /END CERT/{out=""}' "$tmp/chain.pem"
+
+	# The signing certificate is the only one that issued none of the others.
+	# Self-signed certificates don't count as issuing themselves.
+	issuers=$(for c in "$tmp"/cert*.pem; do
+		s=$(openssl x509 -in "$c" -noout -subject); i=$(openssl x509 -in "$c" -noout -issuer)
+		[[ issuer${s#subject} == "$i" ]] || echo "$i"
+	done)
+	for c in "$tmp"/cert*.pem; do
+		[[ -f $c ]] || continue
+		d=$(openssl x509 -in "$c" -noout -subject); d=issuer${d#subject}
+		if ! grep -qxF "$d" <<<"$issuers"; then
+			leaf=$c; leaves=$((leaves + 1))
+		fi
+	done
+	if [[ $leaves -ne 1 ]]; then rm -rf "$tmp"; return 1; fi
+
+	# The CA itself is the only trust anchor. Firmware ignores expiry, so do we.
+	openssl verify -no_check_time -partial_chain -CAfile "$CA" -untrusted "$tmp/chain.pem" "$leaf" >/dev/null 2>&1
+	local rc=$?
+	rm -rf "$tmp"
+	return $rc
+}
+
 check_cachyos_only() {
 	local n
-	sbverify --cert "$CA" "$1" >/dev/null 2>&1 || die "$1 is not signed by the CachyOS EAC CA"
 	n=$(count_sigs "$1")
 	[[ $n -eq 1 ]] || die "$1 has $n signatures; EAC needs the CachyOS signature only"
+	signed_by_ca "$1" || die "$1 is not signed by the CachyOS EAC CA"
 }
 
 cmd_sync_loader() {
@@ -278,10 +319,12 @@ cmd_status() {
 	for f in "$esp/EFI/cachyos-eac/systemd-bootx64.efi" "$(entry_dir "$esp")/vmlinuz"; do
 		if [[ ! -f $f ]]; then fail "$f missing (cachyos-eac setup)"; continue; fi
 		n=$(count_sigs "$f")
-		if sbverify --cert "$CA" "$f" >/dev/null 2>&1 && [[ $n -eq 1 ]]; then
+		if [[ $n -ne 1 ]]; then
+			fail "$f: $n signatures, EAC needs the CachyOS signature only"
+		elif signed_by_ca "$f"; then
 			pass "$f: CachyOS signature only"
 		else
-			fail "$f: not signed by CachyOS alone ($n signatures)"
+			fail "$f: not signed by the CachyOS EAC CA"
 		fi
 	done
 

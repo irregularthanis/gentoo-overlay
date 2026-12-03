@@ -10,6 +10,7 @@ Checked on 2026-12-03 against CachyOS packages `linux-cachyos-eac-7.3.7-2`, `sys
 - [Boot chain and command line](#boot-chain-and-command-line)
 - [What eac-status checks](#what-eac-status-checks)
 - [Epic's key list](#epics-key-list)
+- [Verifying signatures](#verifying-signatures)
 - [Prior art](#prior-art)
 - [Open questions](#open-questions)
 
@@ -64,6 +65,12 @@ As of 2026-12-03, Epic's published list of well-known keys does not name the Cac
 - The anti-cheat systemd service is mandatory. Without it the first launch fails with error 13. Its unit needed `EAC_MODE_SERVICE=1`.
 - polkit asks for permission on the first protected launch.
 - No out-of-tree or DKMS modules, and no ZFS root.
+
+## Verifying signatures
+
+`sbverify --cert` (sbsigntools 0.9.5) is not a reliable check of *who* signed a file. When the signature embeds its own intermediate certificates, as Microsoft-signed files do, it accepts an unrelated `--cert`, even a freshly generated self-signed one. For the CachyOS files, which embed only the signing certificate, it happens to discriminate correctly.
+
+`cachyos-eac` (0.5 and later) therefore uses `sbverify` only for integrity: the image hash must match the signature. It then extracts the signature with `sbattach --detach`, finds the signing certificate among the embedded ones, and requires `openssl verify -partial_chain -no_check_time` to chain it to the CachyOS EAC CA. Exactly one signature is required. Tested cases: CachyOS files pass only against the CachyOS CA. Microsoft, sbctl and throwaway certificates pass only against their own anchors. A second signature or a one-byte change fails.
 
 ## Open questions
 
