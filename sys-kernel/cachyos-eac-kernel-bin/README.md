@@ -370,6 +370,20 @@ In the EAC boot, install the Epic Games Launcher and launch Fortnite. From the [
 - **GRUB:** a `sys-boot/grub` update doesn't change the EFI image; only `grub-install` does. If you re-run it, use the B2 command, then `sbctl sign-all`.
 - **Firmware keys** don't need to change for any of these.
 
+### Cleaning old kernels with eclean-kernel
+
+`app-admin/eclean-kernel` needs care once the EAC entry exists:
+
+- **Pass `-L std`.** The EAC entry creates `<ESP>/loader/entries/`. If the ESP is `/boot`, eclean-kernel's automatic layout detection then picks the Boot Loader Specification layout, finds none of your `/boot/kernel-<version>` images, and aborts with `No vmlinuz found`. `-L std` makes it read `/boot` the classic way. To make that permanent, add `alias eclean-kernel='eclean-kernel -L std'` to root's shell config.
+- **Keep it away from the EAC kernel.** eclean-kernel doesn't know that `/lib/modules/<version>-cachyos-eac` belongs to a package. Its image is in the modules directory, not `/boot`, so it shows up as a kernel without a `vmlinuz`. With `-n N`, once N of your own kernels are newer than the EAC kernel, eclean-kernel removes the EAC modules, and the EAC boot breaks.
+
+```sh
+eclean-kernel -L std -n 2 -p      # preview; look for *-cachyos-eac
+eclean-kernel -L std -n 2 -A      # if it's listed: ask per kernel, answer no for it
+```
+
+Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kernel deleted the EAC modules, `emerge -1 sys-kernel/cachyos-eac-kernel-bin` restores them.
+
 ## Recovery
 
 - **Something doesn't boot with Secure Boot on:** turn Secure Boot off in the firmware (on ASUS, OS Type → Other OS). Everything boots as before. Nothing on disk changes.
@@ -389,6 +403,7 @@ In the EAC boot, install the Epic Games Launcher and launch Fortnite. From the [
 | `status`: `CachyOS EAC CA is not enrolled in db` with tools 0.5 or older | A tool bug. Update to `cachyos-eac-tools-0.6`. |
 | Clock is hours off after booting Windows | Set `RealTimeIsUniversal` in Windows ([Before you start](#before-you-start)), then in Linux sync once with `ntpd -gq` (or `chronyc makestep`) and run `hwclock --systohc --utc`. |
 | `status`: `intel_iommu=on missing from the command line` | The EAC entry was set up with tools 0.6 or older. Run `cachyos-eac sync` with the ESP mounted, then reboot into the entry. |
+| eclean-kernel: `No vmlinuz found … Aborting` | Its layout detection switched to BLS because of `<ESP>/loader/entries/`. Use `eclean-kernel -L std`; see [Cleaning old kernels with eclean-kernel](#cleaning-old-kernels-with-eclean-kernel). |
 | `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
 
 ## Package details
