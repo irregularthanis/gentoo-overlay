@@ -7,6 +7,7 @@ It never changes firmware keys, never mounts filesystems and never edits `/etc/f
 ## Contents
 
 - [Commands](#commands)
+- [Example output](#example-output)
 - [Settings](#settings)
 - [What status checks](#what-status-checks)
 - [Files it writes](#files-it-writes)
@@ -27,6 +28,115 @@ Run as root.
 | `cachyos-eac remove` | Deletes the files it created on the ESP (then their directories, if empty) and the firmware entry. |
 
 Before copying anything, `setup`, `sync` and `sync-loader` check that the kernel and systemd-boot carry exactly one signature, made by the CachyOS EAC CA.
+
+## Example output
+
+Real output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU).
+
+### `cachyos-eac setup`
+
+```
+Updated /boot/EFI/cachyos-eac/systemd-bootx64.efi
+Building initramfs for 7.3.7-2-cachyos-eac
+Updated /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac and loader/entries/cachyos-eac.conf (7.3.7-2-cachyos-eac)
+Created firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"
+Added 0005 to the end of BootOrder (0002,0000,0005)
+Setup done. Enroll the CachyOS EAC CA and enable Secure Boot (see README), then: cachyos-eac boot
+```
+
+Run again, `setup` only updates the files. It doesn't create a second firmware entry or add it to `BootOrder` twice.
+
+### `cachyos-eac sync`
+
+```
+Building initramfs for 7.3.7-2-cachyos-eac
+Updated /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac and loader/entries/cachyos-eac.conf (7.3.7-2-cachyos-eac)
+```
+
+The loader entry it writes (`/boot/loader/entries/cachyos-eac.conf`):
+
+```
+title   Easy Anti-Cheat (CachyOS kernel)
+version 7.3.7-2-cachyos-eac
+linux   /2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz
+initrd  /2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/initramfs
+options root=UUID=... ro <your options> lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1
+```
+
+### `cachyos-eac boot`
+
+```
+BootNext set to 0005; rebooting
+```
+
+### `cachyos-eac status`, everything in place
+
+Run in the EAC boot, with Secure Boot on and the CA enrolled:
+
+```
+[ OK ] Secure Boot is enabled
+[ OK ] Setup Mode is off
+[ OK ] TPM 2.0 present
+[ OK ] SHA-256 PCR bank active
+[ OK ] CachyOS EAC CA is enrolled in db
+[ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
+[ OK ] /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] lockdown=integrity
+[ OK ] lsm=landlock,lockdown,yama,integrity,bpf
+[ OK ] iommu.passthrough=0
+[ OK ] intel_iommu=on
+[ OK ] module.sig_enforce=1
+[ OK ] sysctl.kernel.kexec_load_disabled=1
+[ OK ] Lockdown: integrity
+[ OK ] BPF LSM active
+[ OK ] Module signatures enforced
+[ OK ] kexec disabled
+[ OK ] BTF available
+[WARN] IOMMU group 27 (AMD GPU) is identity-mapped (kernel default)
+[ OK ] IOMMU translating
+[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)
+
+No failures, 1 warning(s)
+```
+
+The AMD GPU warning is expected: the kernel leaves AMD GPUs with PASID support identity-mapped.
+
+### `cachyos-eac status`, before enrolling keys
+
+In the EAC boot with Secure Boot still off, the kernel checks pass and these fail:
+
+```
+[FAIL] Secure Boot is disabled
+[FAIL] CachyOS EAC CA is not enrolled in db
+[FAIL] PCR 7 event log does not show the CachyOS EAC CA verifying this boot
+```
+
+### `cachyos-eac status` from the normal boot
+
+Outside the EAC entry, `status` checks only the firmware and the boot files, then stops:
+
+```
+[ OK ] Secure Boot is enabled
+[ OK ] Setup Mode is off
+[ OK ] TPM 2.0 present
+[ OK ] SHA-256 PCR bank active
+[ OK ] CachyOS EAC CA is enrolled in db
+[ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
+[ OK ] /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz: CachyOS signature only
+
+Not running the EAC kernel; boot it with: cachyos-eac boot
+
+All checks passed
+```
+
+### Common errors
+
+| Output | Meaning |
+|---|---|
+| `cachyos-eac: no mounted ESP found; mount it or set ESP= in /etc/cachyos-eac.conf` | Mount the ESP, or set `ESP=` |
+| `cachyos-eac: must be run as root` | Use `sudo` or a root shell |
+| `[FAIL] intel_iommu=on missing from the command line` | The EAC entry predates tools 0.7: run `sync` and reboot into it |
+| `[FAIL] …: 2 signatures, EAC needs the CachyOS signature only` | Something re-signed an EAC file: run `sync` and `sync-loader` |
 
 ## Settings
 
