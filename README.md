@@ -33,6 +33,8 @@ These four packages let you play Easy Anti-Cheat Linux v2 games, such as Fortnit
 
 They are experimental and not affiliated with CachyOS, Epic Games or Gentoo. Read [CACHYOS-EAC.md](CACHYOS-EAC.md) before installing them: setting them up involves Secure Boot and firmware key changes. The investigation behind them is in [CACHYOS-EAC-FINDINGS.md](CACHYOS-EAC-FINDINGS.md).
 
+> **GPU support:** AMD and Intel GPUs work, because their drivers are part of the kernel. **NVIDIA's driver is not supported yet.** Its modules are built outside the kernel, and the EAC kernel only loads modules CachyOS signed. NVIDIA users would get `nouveau` or no display in the EAC entry. CachyOS publishes signed NVIDIA modules for each EAC kernel, but they need a `nvidia-drivers` version that matches exactly. Support may be added later as an untested package; see [CACHYOS-EAC.md](CACHYOS-EAC.md#caveats).
+
 Install the kernel package, which pulls in the other three:
 
 ```sh
