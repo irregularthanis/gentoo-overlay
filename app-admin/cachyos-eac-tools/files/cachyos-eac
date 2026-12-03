@@ -16,6 +16,7 @@ CA=/usr/share/cachyos-eac/cachyos-eac-ca.crt
 SDBOOT=/usr/lib/cachyos-eac/systemd-bootx64.efi.signed
 LABEL="Easy Anti-Cheat (CachyOS kernel)"
 EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
+EFI_DB=d719b2cb-3d3a-4596-a3bc-dad00e67656f
 # The commas are part of the lsm= value
 # shellcheck disable=SC2054
 EAC_OPTS=(lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0
@@ -302,17 +303,18 @@ cmd_status() {
 	[[ -r $CA ]] || { fail "$CA missing (app-crypt/cachyos-eac-signing-key)"; summary; }
 	der=$(mktemp); trap 'rm -f "$der"' EXIT
 	openssl x509 -in "$CA" -outform DER -out "$der"
-	if command -v sbctl >/dev/null; then
-		local d k found=0; d=$(mktemp -d)
-		if sbctl export-enrolled-keys --dir "$d" >/dev/null 2>&1; then
-			for k in "$d"/DB/*.der; do
-				[[ -f $k ]] && cmp -s "$k" "$der" && found=1
-			done
-		fi
-		rm -rf "$d"
-		[[ $found -eq 1 ]] && pass "CachyOS EAC CA is enrolled in db" || fail "CachyOS EAC CA is not enrolled in db"
+	# Look for the exact certificate in the firmware's db variable. Reading the
+	# variable directly avoids depending on sbctl's export format.
+	local dbvar=/sys/firmware/efi/efivars/db-$EFI_DB cahex
+	cahex=$(xxd -p "$der" | tr -d '\n')
+	if [[ -z $cahex ]]; then
+		fail "Could not read the CachyOS EAC CA ($CA)"
+	elif [[ ! -r $dbvar ]]; then
+		fail "Secure Boot db variable not readable ($dbvar)"
+	elif xxd -p "$dbvar" | tr -d '\n' | grep -qF "$cahex"; then
+		pass "CachyOS EAC CA is enrolled in db"
 	else
-		warn "sbctl missing, db not checked"
+		fail "CachyOS EAC CA is not enrolled in db"
 	fi
 
 	esp=$(find_esp 2>/dev/null) || { fail "No ESP found"; summary; }

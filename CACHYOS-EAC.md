@@ -2,7 +2,7 @@
 
 These packages repackage CachyOS's signed EAC kernel (`linux-cachyos-eac`) and its signed boot files. The goal is to meet Easy Anti-Cheat Linux v2's requirements (needed for Fortnite on Linux) from a separate boot entry on a Gentoo system.
 
-> **Status: experimental.** The signed files are byte-identical to CachyOS's, and the EAC kernel boots a Gentoo system. Secure Boot enrollment and EAC itself have not been tested yet; see [Setup](#setup) for each step's status. This project is not affiliated with CachyOS, Epic Games or Gentoo.
+> **Status: experimental.** On one Gentoo machine, the EAC entry boots under Secure Boot and passes every `cachyos-eac status` check, including the firmware's record that the CachyOS EAC CA verified the boot. An EAC-protected game has not been launched yet; see [Setup](#setup) for each step's status. This project is not affiliated with CachyOS, Epic Games or Gentoo.
 
 ## Contents
 
@@ -45,7 +45,7 @@ Status of each step on a real machine (Gentoo, GRUB on a FAT `/boot` that is als
 |---|---|
 | A. Install and boot the EAC kernel with Secure Boot off | ✅ |
 | B. Sign your normal boot chain | ✅ |
-| C. Enroll keys and enable Secure Boot | ⏳ not yet |
+| C. Enroll keys and enable Secure Boot | ✅ normal entry and EAC entry boot; `cachyos-eac status` passes, including the PCR 7 check. ⏳ Windows under Secure Boot |
 
 ### Stage A: install and boot the EAC kernel
 
