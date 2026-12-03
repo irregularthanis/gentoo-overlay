@@ -26,6 +26,7 @@ DROP_OPTS=(BOOT_IMAGE initrd lockdown lsm security iommu iommu.passthrough amd_i
 
 # Settings that /etc/cachyos-eac.conf may override
 ESP=""
+KERNEL_DIR=""
 CMDLINE=""
 DRACUT_ARGS=()
 # shellcheck source=/dev/null
@@ -50,7 +51,7 @@ usage() {
 	                1 if setup has not been run
 	  remove        remove the EAC files from the ESP and the firmware entry
 
-	Settings: $CONF (ESP=, CMDLINE=, DRACUT_ARGS=())
+	Settings: $CONF (ESP=, KERNEL_DIR=, CMDLINE=, DRACUT_ARGS=())
 	EOF
 }
 
@@ -90,7 +91,21 @@ eac_cmdline() {
 	echo "${out[*]} ${EAC_OPTS[*]}"
 }
 
-entry_dir() { echo "$1/$(machine_id)/linux-cachyos-eac"; }
+# Where the kernel and initramfs are copied on the ESP. KERNEL_DIR is a path
+# relative to the ESP root, e.g. "cachyos-eac". The default is the Boot Loader
+# Specification location <machine-id>/linux-cachyos-eac. It can't be the ESP
+# root, where it would overwrite files named vmlinuz or initramfs.
+entry_dir() {
+	local esp=$1 rel
+	if [[ -n $KERNEL_DIR ]]; then
+		rel=${KERNEL_DIR#/}; rel=${rel%/}
+		[[ -n $rel && $rel != . && /$rel/ != */../* && /$rel/ != */./* ]] ||
+			die "KERNEL_DIR=$KERNEL_DIR must be a subdirectory of the ESP, relative to its root (e.g. cachyos-eac)"
+	else
+		rel=$(machine_id)/linux-cachyos-eac
+	fi
+	echo "$esp/$rel"
+}
 
 # 0: set up and the ESP is mounted
 # 2: the firmware entry exists, but the ESP (or its loader entry) is not there,
@@ -144,8 +159,10 @@ cmd_sync() {
 	mv -f "$dir/initramfs.new" "$dir/initramfs"
 
 	install -d "$esp/loader/entries"
-	printf 'title   %s\nversion %s\nlinux   /%s/linux-cachyos-eac/vmlinuz\ninitrd  /%s/linux-cachyos-eac/initramfs\noptions %s\n' \
-		"$LABEL" "$kv" "$(machine_id)" "$(machine_id)" "$(eac_cmdline)" > "$esp/loader/entries/cachyos-eac.conf"
+	# systemd-boot paths are relative to the ESP root
+	local rel=${dir#"$esp"}
+	printf 'title   %s\nversion %s\nlinux   %s/vmlinuz\ninitrd  %s/initramfs\noptions %s\n' \
+		"$LABEL" "$kv" "$rel" "$rel" "$(eac_cmdline)" > "$esp/loader/entries/cachyos-eac.conf"
 	echo "Updated $dir and loader/entries/cachyos-eac.conf ($kv)"
 }
 
@@ -186,9 +203,14 @@ cmd_boot() {
 
 cmd_remove() {
 	need_root
-	local esp num
+	local esp num dir
 	esp=$(find_esp)
-	rm -rf "$(entry_dir "$esp")" "$esp/EFI/cachyos-eac" "$esp/loader/entries/cachyos-eac.conf"
+	# Only delete files this tool created, then the directories if they are empty
+	dir=$(entry_dir "$esp")
+	rm -f "$dir/vmlinuz" "$dir/initramfs" "$esp/EFI/cachyos-eac/systemd-bootx64.efi" \
+		"$esp/loader/entries/cachyos-eac.conf"
+	rmdir "$dir" "$esp/EFI/cachyos-eac" 2>/dev/null || true
+	[[ -z $KERNEL_DIR ]] && rmdir "$esp/$(machine_id)" 2>/dev/null || true
 	num=$(firmware_entry)
 	[[ -n $num ]] && efibootmgr --quiet --delete-bootnum --bootnum "$num"
 	echo "Removed the EAC files and firmware entry"

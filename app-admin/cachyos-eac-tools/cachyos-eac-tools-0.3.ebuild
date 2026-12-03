@@ -34,6 +34,12 @@ src_install() {
 	# /boot/efi and /boot that is a mounted vfat filesystem with an EFI directory.
 	#ESP=/efi
 
+	# Directory on the ESP for the EAC kernel and initramfs, relative to the ESP
+	# root. Default: <machine-id>/linux-cachyos-eac (Boot Loader Specification).
+	# Don't use a name GRUB scans for (kernel-*, vmlinuz-*) in /boot. After
+	# changing it, run "cachyos-eac sync" and delete the old directory.
+	#KERNEL_DIR=cachyos-eac
+
 	# Base kernel command line for the EAC entry. The EAC options are always
 	# appended. Default: the running command line (/proc/cmdline).
 	#CMDLINE="root=UUID=... ro"

@@ -50,6 +50,21 @@ Run the firmware steps yourself, in this order. If Secure Boot is turned on befo
 
 The packages never mount filesystems or edit `/etc/fstab`. `cachyos-eac` uses the first mounted vfat filesystem it finds at `/efi`, `/boot/efi` or `/boot`, or the `ESP=` setting in `/etc/cachyos-eac.conf`. If the EAC entry is set up but the ESP is not mounted when a kernel or systemd-boot update installs, the ebuild warns that the entry was not updated. Mount the ESP and run `cachyos-eac sync` or `cachyos-eac sync-loader`.
 
+### Where the EAC kernel goes
+
+`cachyos-eac sync` copies the kernel and its initramfs to the ESP, because the CachyOS-signed systemd-boot can only read the ESP. The package itself installs the kernel to `/lib/modules/<version>-cachyos-eac/vmlinuz`.
+
+By default, the copy goes to `<ESP>/<machine-id>/linux-cachyos-eac/`, the Boot Loader Specification layout that systemd and CachyOS also use. To put it somewhere else, set `KERNEL_DIR` in `/etc/cachyos-eac.conf` to a directory relative to the ESP root:
+
+```sh
+KERNEL_DIR=cachyos-eac      # if the ESP is mounted at /boot: /boot/cachyos-eac/{vmlinuz,initramfs}
+```
+
+- It must be a subdirectory. The ESP root itself is refused, so existing `vmlinuz` or `initramfs` files there are never overwritten.
+- Keep the EAC kernel out of GRUB's view. `grub-mkconfig` scans `/boot` for `kernel-*` and `vmlinuz-*`, and an EAC kernel started from GRUB does not pass EAC. Any subdirectory is safe.
+- After changing it, run `cachyos-eac sync` and delete the old directory.
+- `cachyos-eac remove` only deletes the files it created, then the directories if they are empty.
+
 ## Versions
 
 Every CachyOS release of `linux-cachyos-eac` gets its own ebuild and slot, so several versions can be installed side by side. `scripts/bump.py` reads the CachyOS repository databases and adds ebuilds for new versions without removing old ones. The overlay follows upstream: once CachyOS removes a version's package file from its mirror, `scripts/bump.py --prune` removes that ebuild too. Installed versions are not affected.

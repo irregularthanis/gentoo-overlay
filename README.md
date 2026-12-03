@@ -25,7 +25,7 @@ All packages are keyworded `~amd64`.
 | [`sys-kernel/cachyos-eac-kernel-bin`](#sys-kernelcachyos-eac-kernel-bin) | 7.3.7_p2 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](#sys-bootsystemd-boot-cachyos-signed-bin) | 262.2.1_p1 | systemd-boot signed by CachyOS |
 | [`app-crypt/cachyos-eac-signing-key`](#app-cryptcachyos-eac-signing-key) | 1_p2 | CachyOS EAC CA certificate |
-| [`app-admin/cachyos-eac-tools`](#app-admincachyos-eac-tools) | 0.2 | Sets up and checks the EAC boot entry |
+| [`app-admin/cachyos-eac-tools`](#app-admincachyos-eac-tools) | 0.3 | Sets up and checks the EAC boot entry |
 
 ### Easy Anti-Cheat (CachyOS EAC kernel)
 
@@ -69,7 +69,7 @@ The CachyOS EAC CA certificate, which the firmware uses to verify the kernel and
 | `cachyos-eac status` | Checks the current boot against EAC Linux v2's requirements: Secure Boot, Setup Mode, TPM 2.0, the CA in db, single CachyOS signatures, the kernel command line, lockdown, BPF LSM, module signature enforcement, kexec, BTF, IOMMU and the PCR 7 event log. |
 | `cachyos-eac remove` | Removes the EAC files from the ESP and deletes the firmware entry. |
 
-Settings are in `/etc/cachyos-eac.conf`: the ESP mount point, the base kernel command line and extra dracut arguments.
+Settings are in `/etc/cachyos-eac.conf`: the ESP mount point (`ESP`), where on the ESP the EAC kernel goes (`KERNEL_DIR`, see [CACHYOS-EAC.md](CACHYOS-EAC.md#where-the-eac-kernel-goes)), the base kernel command line (`CMDLINE`) and extra dracut arguments (`DRACUT_ARGS`).
 
 ## Maintenance
 
