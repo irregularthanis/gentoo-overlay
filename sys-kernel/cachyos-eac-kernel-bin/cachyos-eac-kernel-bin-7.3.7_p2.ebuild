@@ -60,8 +60,8 @@ pkg_postinst() {
 			ewarn "  cachyos-eac sync ${KV}"
 			;;
 		*)
-			elog "Kernel ${KV} installed. To set up the EAC boot entry, run:"
-			elog "  cachyos-eac setup"
+			elog "Kernel ${KV} installed. To set up the EAC boot entry, follow:"
+			elog "  https://github.com/irregularthanis/gentoo-overlay/blob/main/sys-kernel/cachyos-eac-kernel-bin/README.md"
 			;;
 	esac
 }

@@ -1,0 +1,410 @@
+# Easy Anti-Cheat Linux v2 on Gentoo (`sys-kernel/cachyos-eac-kernel-bin`)
+
+This package installs CachyOS's signed `linux-cachyos-eac` kernel, unmodified, so a Gentoo system can meet Easy Anti-Cheat (EAC) Linux v2's requirements from a **separate boot entry**. Your normal kernel and boot loader stay the default. This page is the end-to-end guide for the four packages involved, with the output to expect at each step.
+
+> **Status: experimental.** On the test machine, the EAC entry boots under Secure Boot and passes every `cachyos-eac status` check, including the firmware's record that the CachyOS EAC CA verified the boot. An EAC-protected game has not been launched yet. This project is not affiliated with CachyOS, Epic Games or Gentoo.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Before you start](#before-you-start)
+- [Stage A: install and test-boot the EAC kernel](#stage-a-install-and-test-boot-the-eac-kernel)
+- [Stage B: sign your normal boot chain](#stage-b-sign-your-normal-boot-chain)
+- [Stage C: enroll keys and enable Secure Boot](#stage-c-enroll-keys-and-enable-secure-boot)
+- [Stage D: play](#stage-d-play)
+- [Daily use](#daily-use)
+- [Updates](#updates)
+- [Recovery](#recovery)
+- [Troubleshooting](#troubleshooting)
+- [Package details](#package-details)
+- [Further reading](#further-reading)
+
+## How it works
+
+EAC Linux v2 does not load a kernel driver. Instead, it requires a boot that it can trust, checked through the TPM:
+
+- a kernel and modules signed with a key Epic recognizes
+- Secure Boot, with that key verifying the boot
+- TPM 2.0 with Measured Boot
+- an IOMMU
+- kernel lockdown in integrity mode
+- kexec disabled
+- the BPF LSM
+
+CachyOS builds a kernel and a systemd-boot binary for this, both signed with the **CachyOS EAC CA**. This overlay installs them byte for byte, so the signatures stay intact. The boot chain for games is:
+
+```
+firmware (Secure Boot, CachyOS EAC CA in db)
+  └─ CachyOS-signed systemd-boot  (its own firmware boot entry)
+       └─ CachyOS-signed linux-cachyos-eac + an initramfs built on your machine
+```
+
+Your normal chain (for example firmware → GRUB → your kernel) gets signed with **your own** key, so it keeps booting with Secure Boot on.
+
+| Package | Role |
+|---|---|
+| `sys-kernel/cachyos-eac-kernel-bin` (this one) | The signed kernel and its in-tree modules |
+| [`sys-boot/systemd-boot-cachyos-signed-bin`](../../sys-boot/systemd-boot-cachyos-signed-bin/README.md) | The CachyOS-signed boot loader |
+| [`app-crypt/cachyos-eac-signing-key`](../../app-crypt/cachyos-eac-signing-key/README.md) | The CA certificate to enroll |
+| [`app-admin/cachyos-eac-tools`](../../app-admin/cachyos-eac-tools/README.md) | `cachyos-eac`: setup, updates and the `status` check |
+
+## Requirements
+
+- x86-64 UEFI machine with TPM 2.0 (firmware TPM is fine: AMD fTPM, Intel PTT)
+- **AMD or Intel GPU.** NVIDIA's driver is not supported yet; see [GPU support](#gpu-support).
+- No out-of-tree modules needed for booting. DKMS, ZFS and `ryzen_smu` don't load in the EAC entry.
+- An ESP (FAT EFI partition) with about 50 MB free
+- `sys-apps/kmod` with `zstd`, which is the default
+- The ability to change Secure Boot keys in your firmware settings
+
+The guide is written for **GRUB with Gentoo's `installkernel`** (`USE="grub dracut"`). Other boot loaders need different commands for [stage B](#stage-b-sign-your-normal-boot-chain); see the [Gentoo wiki](https://wiki.gentoo.org/wiki/Secure_Boot).
+
+Tested on: ASUS ROG STRIX X570-I, Ryzen 7 5800X3D, Radeon RX 9070 XT, GRUB 2.16 on a FAT `/boot` that is also the ESP, Windows on a second ESP, sbctl 0.16.
+
+## Before you start
+
+Run everything as root. Paste one block at a time: a pasted block that contains an interactive prompt (like `emerge -a`) will feed the following lines to that prompt.
+
+1. **Find your ESP** and mount it. The packages never mount filesystems or edit `/etc/fstab`.
+
+   ```sh
+   lsblk -o NAME,FSTYPE,PARTTYPENAME,MOUNTPOINTS
+   mount /dev/<esp> /boot          # or /efi, wherever your boot loader lives
+   ```
+
+2. **Windows dual boot:** check BitLocker in Windows (`manage-bde -status C:` in an admin terminal). If protection is on, save the recovery key (`manage-bde -protectors -get C:` or https://account.microsoft.com/devices/recoverykey) before changing Secure Boot keys.
+
+3. **Windows dual boot:** make Windows keep the hardware clock in UTC like Linux. Otherwise every Windows boot shifts the Linux clock by your UTC offset, and wrong time breaks logins and certificate checks in game launchers. In an admin terminal in Windows:
+
+   ```powershell
+   reg add "HKLM\SYSTEM\CurrentControlSet\Control\TimeZoneInformation" /v RealTimeIsUniversal /t REG_DWORD /d 1 /f
+   ```
+
+## Stage A: install and test-boot the EAC kernel
+
+Secure Boot stays **off**. Nothing here changes your normal boot.
+
+### A1. Install
+
+```sh
+echo 'sys-kernel/cachyos-eac-kernel-bin x86-64-v3' > /etc/portage/package.use/cachyos-eac   # AVX2 CPUs; omit for generic x86-64
+emerge -av sys-kernel/cachyos-eac-kernel-bin
+```
+
+Expected: the four `::irregularthanis` packages plus `sbctl`, `sbsigntools`, `tpm2-tools` and their dependencies. A warning that `CONFIG_TCG_TPM` is not set comes from `tpm2-tss` checking *your* kernel's sources. It's harmless; the EAC kernel has TPM support.
+
+**Validate:**
+
+```sh
+ls /lib/modules/ | grep cachyos-eac          # e.g. 7.3.7-2-cachyos-eac
+sbverify --list /lib/modules/*-cachyos-eac/vmlinuz | grep -c '^signature'    # 1
+```
+
+### A2. Set up the EAC entry
+
+```sh
+cachyos-eac setup
+```
+
+Expected:
+
+```
+Updated /boot/EFI/cachyos-eac/systemd-bootx64.efi
+Building initramfs for 7.3.7-2-cachyos-eac
+Updated /boot/<machine-id>/linux-cachyos-eac and loader/entries/cachyos-eac.conf (7.3.7-2-cachyos-eac)
+Created firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"
+Added 0005 to the end of BootOrder (0002,0000,0005)
+```
+
+**Validate:**
+
+```sh
+cat /boot/loader/entries/cachyos-eac.conf
+efibootmgr | grep -E 'BootOrder|Easy Anti-Cheat'
+```
+
+- The loader entry has your `root=` and other options, followed by `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`.
+- `BootOrder` still starts with your normal entry, and the EAC entry is last.
+
+### A3. Test boot
+
+```sh
+cachyos-eac boot        # reboots now, into the EAC entry, once
+```
+
+You can also press your firmware's boot menu key (F8 on ASUS, F11/F12 on others) and pick "Easy Anti-Cheat (CachyOS kernel)". Afterwards, a normal reboot goes back to your usual boot loader.
+
+**Validate** in the EAC boot:
+
+```sh
+uname -r                # 7.3.7-2-cachyos-eac
+mount /dev/<esp> /boot
+cachyos-eac status
+```
+
+Expected at this stage: every kernel check is `[ OK ]` (the five command-line options, lockdown, BPF LSM, module signatures, kexec, BTF, IOMMU). These fail until stage C:
+
+```
+[FAIL] Secure Boot is disabled
+[FAIL] CachyOS EAC CA is not enrolled in db
+[FAIL] PCR 7 event log does not show the CachyOS EAC CA verifying this boot
+```
+
+`No TPM 2.0` also fails if your firmware TPM is off; turn it on in the firmware settings. `[WARN] IOMMU group N (AMD GPU) is identity-mapped` is normal for AMD GPUs.
+
+Also check your hardware: network, audio, GPU (`glxinfo -B`), displays and mounts.
+
+## Stage B: sign your normal boot chain
+
+Secure Boot stays **off**. You can do this from either kernel. At the end, your normal entry is ready for Secure Boot.
+
+### B1. Create your keys
+
+```sh
+sbctl create-keys
+sbctl status
+```
+
+Expected: `Secure boot keys created!`, then `Installed: ✓ sbctl is installed`. Back up `/var/lib/sbctl/keys` somewhere private, such as an encrypted USB stick. Anyone with the private key can sign software your firmware will trust.
+
+### B2. Reinstall GRUB for Secure Boot without shim
+
+Without shim, GRUB under Secure Boot won't load modules from disk, so they're built into the EFI image. `--disable-shim-lock` lets the firmware verify the kernel's signature. `--no-nvram` leaves firmware boot entries alone.
+
+```sh
+cp /boot/EFI/gentoo/grubx64.efi /boot/EFI/gentoo/grubx64.efi.bak
+grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=gentoo \
+  --no-nvram --disable-shim-lock \
+  --modules="part_gpt part_msdos fat ext2 normal boot linux chain configfile echo test \
+search search_fs_uuid search_fs_file search_label loadenv gzio all_video efi_gop \
+gfxterm gfxterm_background gfxmenu font png jpeg tga regexp probe tpm minicmd sleep \
+reboot halt true cat ls keystatus bli gettext"
+grub-mkconfig -o /boot/grub/grub.cfg
+```
+
+Adjust `--efi-directory` and `--bootloader-id` to your setup. Add any modules your `grub.cfg` loads with `insmod` that aren't listed. Root on Btrfs, LVM or LUKS needs `btrfs`, `lvm` or `cryptodisk luks2`.
+
+**Validate:**
+
+```
+Installing for x86_64-efi platform.
+Installation finished. No error reported.
+```
+
+`ls -la /boot/EFI/gentoo/` shows the new `grubx64.efi`, about 1.1 MB because the modules are built in, next to the `.bak`.
+
+### B3. Sign GRUB and your kernels
+
+```sh
+sbctl sign -s /boot/EFI/gentoo/grubx64.efi
+sbctl sign -s /boot/kernel-<version>        # every kernel you want to keep bootable
+sbctl list-files
+```
+
+Expected: `✓ Signed <file>` for each, and `Signed: ✓ Signed` for each in `list-files`.
+
+### B4. Sign future kernels automatically
+
+sbctl's own kernel-install hook expects the Boot Loader Specification layout (`<entry>/linux`), not `/boot/kernel-<version>`. Disable it and add one for this layout:
+
+```sh
+ln -sf /dev/null /etc/kernel/install.d/91-sbctl.install
+cat > /etc/kernel/install.d/95-sbctl-gentoo.install <<'EOF'
+#!/bin/sh
+# Sign Gentoo kernels installed to /boot/kernel-<version> with the sbctl db key.
+# Never touches *-cachyos-eac kernels: those must keep the CachyOS signature only.
+[ "$1" = add ] || exit 0
+case "$2" in *-cachyos-eac) exit 0 ;; esac
+img="/boot/kernel-$2"
+[ -f "$img" ] || exit 0
+sbctl sign -s "$img"
+EOF
+chmod +x /etc/kernel/install.d/95-sbctl-gentoo.install
+```
+
+Gentoo distribution kernels (`sys-kernel/gentoo-kernel`) can sign themselves instead, with `USE=secureboot` and `SECUREBOOT_SIGN_KEY`/`SECUREBOOT_SIGN_CERT`; see the [Gentoo wiki](https://wiki.gentoo.org/wiki/Secure_Boot).
+
+### B5. Validate and reboot
+
+```sh
+ESP_PATH=/boot sbctl verify
+cachyos-eac status | grep -E 'systemd-boot|vmlinuz'
+```
+
+Expected:
+- `✓ … is signed` for GRUB and your kernels.
+- `✗ … is not signed` for the EAC files (`EFI/cachyos-eac/systemd-bootx64.efi`, `<machine-id>/linux-cachyos-eac/vmlinuz`). That's correct: they carry CachyOS's signature, not yours. **Never `sbctl sign` them.** A second signature makes EAC reject the boot.
+- Other `✗` lines for old boot loaders, `.bak` files or GRUB's `core.efi` are harmless. Under Secure Boot they just won't run.
+- Both `cachyos-eac status` lines say `CachyOS signature only`.
+
+Reboot. Your usual GRUB menu should appear with no error, and your kernel should boot. If GRUB doesn't start, see [Recovery](#recovery).
+
+## Stage C: enroll keys and enable Secure Boot
+
+### C1. Clear the factory keys (Setup Mode)
+
+In the firmware settings, keep Secure Boot off and clear its keys. On ASUS boards that's Advanced Mode (F7) → Boot → Secure Boot → Key Management → **Clear Secure Boot Keys**. Save and boot your normal entry.
+
+**Validate:**
+
+```sh
+sbctl status        # Setup Mode: ✗ Enabled
+```
+
+### C2. Enroll keys
+
+```sh
+ESP_PATH=/boot sbctl enroll-keys --microsoft --custom
+sbctl status
+```
+
+Expected:
+
+```
+Enrolling keys to EFI variables...
+With vendor keys from microsoft...
+With custom keys...✓
+Enrolled keys to the EFI variables!
+...
+Vendor Keys:	microsoft custom
+```
+
+- `--microsoft` is needed on almost every PC. Windows and most GPU option ROMs are signed by Microsoft. Without these keys, Windows won't boot, and a dedicated GPU may show nothing until Linux starts.
+- `--custom` enrolls the CachyOS EAC CA, which `app-crypt/cachyos-eac-signing-key` placed in `/var/lib/sbctl/keys/custom/db/`. Never enroll it as a MOK key.
+- Avoid `--firmware-builtin` on ASUS and Gigabyte boards: it can create duplicate entries and Secure Boot violations.
+- `Setup Mode` may still read `Enabled` until the next reboot.
+
+**Validate the db:**
+
+```sh
+xxd -p /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f | tr -d '\n' \
+  | grep -qF "$(xxd -p /usr/share/cachyos-eac/cachyos-eac-ca.der | tr -d '\n')" && echo "CachyOS EAC CA enrolled"
+```
+
+### C3. Check what Microsoft keys you need (dual boot, GPU)
+
+sbctl 0.16 enrolls Microsoft's 2011 certificates. Files signed only by Microsoft's newer 2023 certificates won't run under these keys. Check before turning Secure Boot on:
+
+```sh
+mkdir -p /mnt/winesp && mount -o ro /dev/<windows-esp> /mnt/winesp
+sbverify --list /mnt/winesp/EFI/Microsoft/Boot/bootmgfw.efi | grep issuer
+umount /mnt/winesp
+```
+
+Expected: an issuer of `Microsoft Windows Production PCA 2011`. If it says `Windows UEFI CA 2023`, enroll that certificate as well (a newer sbctl may ship it).
+
+The GPU's option ROM is harder to check, because its UEFI driver is stored compressed. The test machine's RX 9070 XT is signed via `Microsoft Corporation UEFI CA 2011`. If your CPU has no integrated graphics, the GPU option ROM is your only display before Linux starts. If it were rejected, you would need to clear the CMOS to get Secure Boot off again; see [Recovery](#recovery).
+
+### C4. Enable Secure Boot
+
+In the firmware, turn Secure Boot on. On ASUS that means setting **OS Type** to **Windows UEFI mode**. Save.
+
+**Validate** in your normal entry:
+
+```sh
+sbctl status        # Setup Mode: ✓ Disabled   Secure Boot: ✓ Enabled
+```
+
+Then boot Windows once, if you dual boot. Expect a one-time BitLocker prompt if it's on.
+
+### C5. Validate the EAC entry
+
+Boot the EAC entry (firmware boot menu, or `cachyos-eac boot`), then:
+
+```sh
+mount /dev/<esp> /boot
+cachyos-eac status
+```
+
+Expected, all `[ OK ]` except the AMD GPU warning:
+
+```
+[ OK ] Secure Boot is enabled
+[ OK ] Setup Mode is off
+[ OK ] TPM 2.0 present
+[ OK ] SHA-256 PCR bank active
+[ OK ] CachyOS EAC CA is enrolled in db
+[ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
+[ OK ] /boot/<machine-id>/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] lockdown=integrity
+[ OK ] lsm=landlock,lockdown,yama,integrity,bpf
+[ OK ] iommu.passthrough=0
+[ OK ] module.sig_enforce=1
+[ OK ] sysctl.kernel.kexec_load_disabled=1
+[ OK ] Lockdown: integrity
+[ OK ] BPF LSM active
+[ OK ] Module signatures enforced
+[ OK ] kexec disabled
+[ OK ] BTF available
+[WARN] IOMMU group 27 (AMD GPU) is identity-mapped (kernel default)
+[ OK ] IOMMU translating
+[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)
+```
+
+The last line is the one that matters most. It reads the firmware's TPM event log, the same evidence EAC checks, and confirms that the CachyOS EAC CA verified this boot.
+
+The AMD GPU warning is expected. The kernel leaves AMD GPUs that support PASID (used by ROCm and shared virtual memory) identity-mapped even with `iommu.passthrough=0`, so the IOMMU translates every device except the GPU. CachyOS's check treats this as a warning too, and it appears on every AMD system. Forcing translation would mean unbinding `amdgpu` and can hurt GPU performance, so leave it.
+
+## Stage D: play
+
+> ⏳ Not yet tested with this overlay.
+
+In the EAC boot, install the Epic Games Launcher and launch Fortnite. From the [NixOS port](https://github.com/nonetrix/nix-cachyos-kernel-eac)'s experience:
+
+- EAC needs its anti-cheat systemd service. Without it, the first launch fails with error 13.
+- The first protected launch may ask for your password (polkit).
+- Make sure the system clock is right; see [Before you start](#before-you-start).
+
+## Daily use
+
+- **Normal boot:** just boot. Your usual boot loader is still first in `BootOrder`.
+- **To play:** pick "Easy Anti-Cheat (CachyOS kernel)" in the firmware boot menu, or run `cachyos-eac boot` from Linux.
+- **Mount the ESP before updates** when it isn't in fstab. The ebuilds warn if they couldn't update the EAC entry.
+
+## Updates
+
+- **The EAC kernel:** new CachyOS releases arrive through `emerge` as new slots. With the ESP mounted, the ebuild runs `cachyos-eac sync`, which copies the new kernel to the ESP and rebuilds its initramfs. Otherwise it prints a warning to run that later. It's never signed with your key. `emerge --depclean` removes old slots.
+- **Your own kernels:** `make install` runs `installkernel`, which copies the kernel to `/boot`, regenerates `grub.cfg` and, through the B4 hook, signs it. Check with `sbctl list-files`. A kernel copied by hand needs `sbctl sign -s`.
+- **GRUB:** a `sys-boot/grub` update doesn't change the EFI image; only `grub-install` does. If you re-run it, use the B2 command, then `sbctl sign-all`.
+- **Firmware keys** don't need to change for any of these.
+
+## Recovery
+
+- **Something doesn't boot with Secure Boot on:** turn Secure Boot off in the firmware (on ASUS, OS Type → Other OS). Everything boots as before. Nothing on disk changes.
+- **No display at all after enabling Secure Boot** (usually a dedicated GPU whose option ROM isn't covered by the enrolled keys): clear the CMOS with the board's jumper or button, or by removing the battery. This resets Secure Boot to the factory state.
+- **New GRUB doesn't start** (stage B): boot the EAC entry from the firmware boot menu, then `cp /boot/EFI/gentoo/grubx64.efi.bak /boot/EFI/gentoo/grubx64.efi`.
+- **Lost `/var/lib/sbctl/keys`:** files you already signed keep booting, but you can't sign new ones. Clear the Secure Boot keys in the firmware, then repeat B1, B3 and C2.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| The EAC entry is missing from the firmware's one-time boot menu | Some firmware (ASUS/AMI) only lists `BootOrder` entries. `cachyos-eac setup` (tools 0.4 or newer) adds it at the end. Re-run it. |
+| `cachyos-eac: no mounted ESP found` | Mount the ESP at `/efi`, `/boot/efi` or `/boot`, or set `ESP=` in `/etc/cachyos-eac.conf`. |
+| sbctl: `failed to find EFI system partition` | The ESP's partition type isn't "EFI System" (`lsblk -o NAME,PARTTYPENAME`). Prefix sbctl commands with `ESP_PATH=/boot`, or change the type: `sgdisk -t <n>:ef00 /dev/<disk>`. |
+| GRUB: `error: file '/grub/x86_64-efi/efi_uga.mod' not found`, then "press any key" | `grub.cfg` was generated by an older GRUB. Run `grub-mkconfig -o /boot/grub/grub.cfg`. |
+| `status`: `… N signatures, EAC needs the CachyOS signature only` | Something re-signed an EAC file, often an sbctl hook. Run `cachyos-eac sync` and `cachyos-eac sync-loader` to restore clean copies, and remove those files from sbctl's list (`sbctl remove-file <path>`). |
+| `status`: `CachyOS EAC CA is not enrolled in db` with tools 0.5 or older | A tool bug. Update to `cachyos-eac-tools-0.6`. |
+| Clock is hours off after booting Windows | Set `RealTimeIsUniversal` in Windows ([Before you start](#before-you-start)), then in Linux sync once with `ntpd -gq` (or `chronyc makestep`) and run `hwclock --systohc --utc`. |
+| `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
+
+## Package details
+
+- Installs to `/lib/modules/<version>-cachyos-eac/` (kernel image `vmlinuz` plus modules), byte-identical to CachyOS's package. `RESTRICT="strip binchecks"`, no recompression.
+- One slot per CachyOS release, so versions install side by side.
+- `USE=x86-64-v3` selects CachyOS's x86-64-v3 build (AVX2: Intel Haswell, AMD Zen and newer).
+- `pkg_postinst` runs `depmod`, then `cachyos-eac sync` if the EAC entry is set up and its ESP is mounted, or warns if the ESP isn't mounted.
+- Versions follow CachyOS's mirror: `scripts/bump.py` adds new releases, and `--prune` drops ebuilds whose files CachyOS no longer serves.
+
+### GPU support
+
+AMD and Intel GPUs work, because their drivers are part of the kernel. **NVIDIA is not supported yet.** Its driver modules are built outside the kernel. Gentoo's `nvidia-drivers` builds them locally, so they're unsigned and won't load under `module.sig_enforce=1`. CachyOS publishes signed NVIDIA modules for each EAC kernel (`linux-cachyos-eac-nvidia-open` for Turing and newer, `linux-cachyos-eac-nvidia-580xx` for Maxwell to Volta). NVIDIA's userspace libraries must be the exact same version, though. For 7.3.7-2, that's 620.85.02 for the open modules (not in Gentoo yet) and 580.196.07 for 580xx (in Gentoo).
+
+## Further reading
+
+- [FINDINGS.md](FINDINGS.md): how the CachyOS packages, signatures and checks were verified
+- [CachyOS wiki: Easy Anti-Cheat (Linux v2)](https://wiki.cachyos.org/configuration/easy_anti_cheat/): the upstream setup this follows
+- [Gentoo wiki: Secure Boot](https://wiki.gentoo.org/wiki/Secure_Boot)
+- [sbctl](https://github.com/Foxboron/sbctl)
+- [Epic: Easy Anti-Cheat Linux v2](https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2) (needs an Epic account)

@@ -42,5 +42,6 @@ pkg_postinst() {
 	elog "The certificate is not enrolled automatically. To append it to an"
 	elog "existing Secure Boot db (firmware must allow it), run:"
 	elog "  sbctl enroll-keys --append --partial db --custom"
-	elog "See the overlay README before changing firmware keys."
+	elog "Read the guide before changing firmware keys:"
+	elog "  https://github.com/irregularthanis/gentoo-overlay/blob/main/sys-kernel/cachyos-eac-kernel-bin/README.md"
 }
