@@ -179,11 +179,11 @@ grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=gentoo \
   --modules="part_gpt part_msdos fat ext2 normal boot linux chain configfile echo test \
 search search_fs_uuid search_fs_file search_label loadenv gzio all_video efi_gop \
 gfxterm gfxterm_background gfxmenu font png jpeg tga regexp probe tpm minicmd sleep \
-reboot halt true cat ls keystatus bli gettext"
+reboot halt true cat ls keystatus bli gettext efibootnext"
 grub-mkconfig -o /boot/grub/grub.cfg
 ```
 
-Adjust `--efi-directory` and `--bootloader-id` to your setup. Add any modules your `grub.cfg` loads with `insmod` that aren't listed. Root on Btrfs, LVM or LUKS needs `btrfs`, `lvm` or `cryptodisk luks2`.
+`efibootnext` provides the `bootnext` command. GRUB 2.16's `31_efi_bootnext` script uses it to add an "(EFI BootNext)" menu entry for each firmware boot entry, including the EAC one. Picking that entry sets the firmware's `BootNext` and reboots, so the EAC boot itself never runs through GRUB. Adjust `--efi-directory` and `--bootloader-id` to your setup. Add any modules your `grub.cfg` loads with `insmod` that aren't listed. Root on Btrfs, LVM or LUKS needs `btrfs`, `lvm` or `cryptodisk luks2`.
 
 **Validate:**
 
@@ -360,7 +360,7 @@ In the EAC boot, install the Epic Games Launcher and launch Fortnite. From the [
 ## Daily use
 
 - **Normal boot:** just boot. Your usual boot loader is still first in `BootOrder`.
-- **To play:** pick "Easy Anti-Cheat (CachyOS kernel)" in the firmware boot menu, or run `cachyos-eac boot` from Linux.
+- **To play:** pick "Easy Anti-Cheat (CachyOS kernel)" in the firmware boot menu, "Easy Anti-Cheat (CachyOS kernel) (EFI BootNext)" in the GRUB menu (GRUB 2.16+, with `efibootnext` built in), or run `cachyos-eac boot` from Linux. All three start a fresh boot straight into the EAC entry.
 - **Mount the ESP before updates** when it isn't in fstab. The ebuilds warn if they couldn't update the EAC entry.
 
 ## Updates
