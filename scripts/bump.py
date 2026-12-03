@@ -6,13 +6,18 @@ upstream version has no ebuild yet, copies the newest existing ebuild to the
 new version. Older ebuilds are kept, so several versions stay available.
 Run `pkgdev manifest` (or `ebuild ... manifest`) afterwards.
 
-Usage: scripts/bump.py [--dry-run]
+With --prune, also removes ebuilds whose upstream package file is no
+longer on the CachyOS mirror. The overlay follows upstream: only versions
+CachyOS still serves are kept installable.
+
+Usage: scripts/bump.py [--dry-run] [--prune]
 """
 import io
 import re
 import shutil
 import sys
 import tarfile
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -33,6 +38,41 @@ PACKAGES = {
     "sys-boot/systemd-boot-cachyos-signed-bin": ("systemd-boot-cachyos-signed", "x86_64/cachyos", sdboot_pv),
     "app-crypt/cachyos-eac-signing-key": ("cachyos-eac-signing-key", "x86_64/cachyos", kernel_pv),
 }
+
+def mirror_has(url):
+    req = urllib.request.Request(url, method="HEAD",
+                                 headers={"User-Agent": "cachyos-eac-overlay-bump"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status == 200
+    except urllib.error.HTTPError:
+        return False
+
+# Upstream file URL(s) for an existing ebuild version, from the reverse mapping
+def upstream_urls(cp, pv):
+    name, repo, _ = PACKAGES[cp]
+    base, rel = pv.rsplit("_p", 1)
+    if cp.startswith("sys-boot/"):
+        a, b, c = base.split(".")
+        ver = f"{a}.{b}_{c}-{rel}"
+    else:
+        ver = f"{base}-{rel}"
+    arch = "any" if cp.startswith("app-crypt/") else "x86_64"
+    urls = [f"{MIRROR}/{repo}/{name}-{ver}-{arch}.pkg.tar.zst"]
+    if cp.startswith("sys-kernel/"):
+        urls.append(f"{MIRROR}/x86_64_v3/cachyos-v3/{name}-{ver}-{arch}.pkg.tar.zst")
+    return urls
+
+def prune(cp, current_pv, dry):
+    pn = cp.split("/")[1]
+    for eb in sorted((ROOT / cp).glob(f"{pn}-*.ebuild")):
+        pv = eb.stem[len(pn) + 1:]
+        if pv == current_pv:
+            continue
+        if not all(mirror_has(u) for u in upstream_urls(cp, pv)):
+            print(f"{cp}: {pv} no longer on the mirror, removing")
+            if not dry:
+                eb.unlink()
 
 def repo_versions(repo):
     name = repo.rsplit("/", 1)[1]
@@ -60,6 +100,7 @@ def vkey(pv):
 
 def main():
     dry = "--dry-run" in sys.argv
+    do_prune = "--prune" in sys.argv
     cache = {}
     for cp, (name, repo, mapper) in PACKAGES.items():
         cache.setdefault(repo, repo_versions(repo))
@@ -71,6 +112,8 @@ def main():
         pkgdir = ROOT / cp
         pn = cp.split("/")[1]
         target = pkgdir / f"{pn}-{pv}.ebuild"
+        if do_prune:
+            prune(cp, pv, dry)
         if target.exists():
             print(f"{cp}: {pv} up to date")
             continue

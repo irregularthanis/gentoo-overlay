@@ -57,7 +57,7 @@ Run the firmware steps yourself, in this order. If Secure Boot is turned on befo
 
 ## Versions
 
-Every CachyOS release of `linux-cachyos-eac` gets its own ebuild and slot, so several versions can be installed side by side. `scripts/bump.py` reads the CachyOS repository databases and adds ebuilds for new versions without removing old ones. CachyOS mirrors only keep recent package files, so old versions may stop being downloadable.
+Every CachyOS release of `linux-cachyos-eac` gets its own ebuild and slot, so several versions can be installed side by side. `scripts/bump.py` reads the CachyOS repository databases and adds ebuilds for new versions without removing old ones. The overlay follows upstream: once CachyOS removes a version's package file from its mirror, `scripts/bump.py --prune` removes that ebuild too. Installed versions are not affected.
 
 ## Caveats
 
