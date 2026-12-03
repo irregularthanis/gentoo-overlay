@@ -65,7 +65,8 @@ find_esp() {
 		echo "$ESP"; return
 	fi
 	for p in /efi /boot/efi /boot; do
-		if [[ $(findmnt -no FSTYPE "$p" 2>/dev/null) == vfat && -d $p/EFI ]]; then
+		# -f: the same filesystem can be mounted several times on one mount point
+		if [[ $(findmnt -fno FSTYPE --mountpoint "$p" 2>/dev/null) == vfat && -d $p/EFI ]]; then
 			echo "$p"; return
 		fi
 	done
@@ -236,7 +237,7 @@ cmd_setup() {
 	cmd_sync_loader
 	cmd_sync
 	if [[ -z $(firmware_entry) ]]; then
-		src=$(findmnt -no SOURCE "$esp")
+		src=$(findmnt -fno SOURCE --mountpoint "$esp")
 		disk=/dev/$(lsblk -no PKNAME "$src")
 		part=$(cat "/sys/class/block/${src##*/}/partition")
 		efibootmgr --quiet --create-only --disk "$disk" --part "$part" \

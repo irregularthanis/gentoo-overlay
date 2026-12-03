@@ -30,7 +30,7 @@ echo '*/*::irregularthanis ~amd64' > /etc/portage/package.accept_keywords/irregu
 | [`sys-kernel/cachyos-eac-kernel-bin`](sys-kernel/cachyos-eac-kernel-bin/README.md) | 7.3.7_p2 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](sys-boot/systemd-boot-cachyos-signed-bin/README.md) | 262.2.1_p1 | systemd-boot signed by CachyOS, for the EAC boot entry |
 | [`app-crypt/cachyos-eac-signing-key`](app-crypt/cachyos-eac-signing-key/README.md) | 1_p2 | CachyOS EAC CA certificate |
-| [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.7 | `cachyos-eac`: sets up and checks the EAC boot entry |
+| [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.8 | `cachyos-eac`: sets up and checks the EAC boot entry |
 
 ## Guides
 
