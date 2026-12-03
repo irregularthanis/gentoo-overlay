@@ -34,7 +34,7 @@ echo '*/*::irregularthanis ~amd64' > /etc/portage/package.accept_keywords/irregu
 
 ## Guides
 
-- **[Easy Anti-Cheat Linux v2 on Gentoo](sys-kernel/cachyos-eac-kernel-bin/README.md)**: play EAC Linux v2 games such as Fortnite from a separate boot entry, using the four `cachyos-eac` packages. It covers the install, signing your normal boot chain and enrolling Secure Boot keys, with the expected output at each step. Experimental, and not affiliated with CachyOS, Epic Games or Gentoo.
+- **[Easy Anti-Cheat Linux v2 on Gentoo](sys-kernel/cachyos-eac-kernel-bin/README.md)**: play EAC Linux v2 games such as Fortnite from a separate boot entry, using the four `cachyos-eac` packages. It covers the install, signing your normal boot chain and enrolling Secure Boot keys, with the expected output at each step. Works with Fortnite on the test machine. Experimental, and not affiliated with CachyOS, Epic Games or Gentoo.
 
 ## Maintenance
 

@@ -2,7 +2,7 @@
 
 This package installs CachyOS's signed `linux-cachyos-eac` kernel, unmodified, so a Gentoo system can meet Easy Anti-Cheat (EAC) Linux v2's requirements from a **separate boot entry**. Your normal kernel and boot loader stay the default. This page is the end-to-end guide for the four packages involved, with the output to expect at each step.
 
-> **Status: experimental.** On the test machine, the EAC entry boots under Secure Boot and passes every `cachyos-eac status` check, including the firmware's record that the CachyOS EAC CA verified the boot. An EAC-protected game has not been launched yet. This project is not affiliated with CachyOS, Epic Games or Gentoo.
+> **Status: experimental.** On the test machine (Gentoo, 2026-12-03), the EAC entry boots under Secure Boot, passes every `cachyos-eac status` check, and **Fortnite launches with EAC Linux v2** through Heroic and Proton. It's one machine, and Epic's published key list doesn't name the CachyOS EAC CA, so acceptance could change with any EAC update. This project is not affiliated with CachyOS, Epic Games or Gentoo.
 
 ## Contents
 
@@ -349,13 +349,49 @@ The AMD GPU warning is expected. The kernel leaves AMD GPUs that support PASID (
 
 ## Stage D: play
 
-> ⏳ Not yet tested with this overlay.
+Tested with Heroic (native `games-util/heroic-bin` 2.22.4) and Fortnite.
 
-In the EAC boot, install the Epic Games Launcher and launch Fortnite. From the [NixOS port](https://github.com/nonetrix/nix-cachyos-kernel-eac)'s experience:
+### D1. Install the launcher and the game
 
-- EAC needs its anti-cheat systemd service. Without it, the first launch fails with error 13.
-- The first protected launch may ask for your password (polkit).
-- Make sure the system clock is right; see [Before you start](#before-you-start).
+Heroic 2.22.4 or newer is required. The Flathub build may lag behind and needs Epic's helper installed by hand, so the native package is simpler:
+
+```sh
+echo 'games-util/heroic-bin ~amd64' > /etc/portage/package.accept_keywords/heroic
+emerge -av games-util/heroic-bin
+```
+
+In Heroic:
+
+1. Log in to Epic.
+2. **Settings → Advanced → "Allow installation of games with broken or denied anticheat".** Heroic's anti-cheat list may still mark Fortnite as unsupported, which blocks the install.
+3. **Settings → Wine Manager:** download a current GE-Proton, or use Proton Experimental. Plain Wine doesn't work.
+4. Install Fortnite into a folder your user can write to. The optional mode packs, such as Save the World and LEGO Fortnite content, aren't needed to play Battle Royale.
+5. In the game's settings, select that Proton version.
+
+### D2. First launch
+
+Boot the EAC entry, then check:
+
+```sh
+grep -o 'intel_iommu=on' /proc/cmdline        # intel_iommu=on
+timedatectl                                   # correct local time
+cachyos-eac status                            # all [ OK ]
+```
+
+Launch Fortnite. On the first launch, EAC's installer asks for your password through polkit, so a polkit authentication agent must be running in your session. It installs:
+
+- `/usr/local/bin/easyanticheat_eos`
+- `/usr/lib/systemd/system/easyanticheat_eos.service` and `.socket`
+
+**Validate:**
+
+```sh
+systemctl status easyanticheat_eos.socket --no-pager | head -3
+```
+
+Expected: `Active: active (listening)`. The socket starts the anti-cheat service when a protected game launches, and it stops again with the game.
+
+If the game shows **"This game requires iommu.passthrough=0 and intel_iommu=on at boot"**, the running boot is missing `intel_iommu=on`, which EAC requires even on AMD. See [Troubleshooting](#troubleshooting).
 
 ## Daily use
 
