@@ -8,6 +8,7 @@ irregularthanis's personal Gentoo overlay. Each package has its own README in it
 - [Packages](#packages)
 - [Guides](#guides)
 - [Maintenance](#maintenance)
+- [Credits](#credits)
 - [License](#license)
 
 ## Enabling the overlay
@@ -41,6 +42,15 @@ echo '*/*::irregularthanis ~amd64' > /etc/portage/package.accept_keywords/irregu
 
 - `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new CachyOS EAC releases. With `--prune`, it removes ebuilds whose package files are no longer on the CachyOS mirror.
 - Bug reports: [GitHub issues](https://github.com/irregularthanis/gentoo-overlay/issues).
+
+## Credits
+
+- **[CachyOS](https://cachyos.org/)** builds, signs and maintains the EAC kernel, the signed systemd-boot and the signed NVIDIA modules these packages repackage, and worked with Epic on EAC Linux v2. Their [EAC wiki page](https://wiki.cachyos.org/configuration/easy_anti_cheat/) and setup tools are the reference this overlay follows. Please support them; none of this would exist without their work.
+- **[nonetrix/nix-cachyos-kernel-eac](https://github.com/nonetrix/nix-cachyos-kernel-eac)**, a NixOS port of the same kernel, first showed that a non-CachyOS system can pass EAC with it.
+- **[Heroic Games Launcher](https://heroicgameslauncher.com/)** and **[sbctl](https://github.com/Foxboron/sbctl)** make the launcher and Secure Boot sides of this practical on Linux.
+- **Epic Games** for shipping EAC Linux v2 without a kernel driver.
+
+This overlay is not affiliated with or endorsed by any of them.
 
 ## License
 
