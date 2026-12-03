@@ -46,6 +46,10 @@ Run the firmware steps yourself, in this order. If Secure Boot is turned on befo
 6. Enable Secure Boot. Check that your normal entry still boots.
 7. Run `cachyos-eac boot` to boot the EAC entry once, then `cachyos-eac status` to check it.
 
+### Mounting the ESP
+
+The packages never mount filesystems or edit `/etc/fstab`. `cachyos-eac` uses the first mounted vfat filesystem it finds at `/efi`, `/boot/efi` or `/boot`, or the `ESP=` setting in `/etc/cachyos-eac.conf`. If the EAC entry is set up but the ESP is not mounted when a kernel or systemd-boot update installs, the ebuild warns that the entry was not updated. Mount the ESP and run `cachyos-eac sync` or `cachyos-eac sync-loader`.
+
 ## Versions
 
 Every CachyOS release of `linux-cachyos-eac` gets its own ebuild and slot, so several versions can be installed side by side. `scripts/bump.py` reads the CachyOS repository databases and adds ebuilds for new versions without removing old ones. The overlay follows upstream: once CachyOS removes a version's package file from its mirror, `scripts/bump.py --prune` removes that ebuild too. Installed versions are not affected.

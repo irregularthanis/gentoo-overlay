@@ -45,7 +45,9 @@ usage() {
 	  sync-loader   update the signed systemd-boot on the ESP
 	  boot          boot the EAC entry once (sets BootNext) and reboot
 	  status        check this boot against the EAC Linux v2 requirements
-	  is-set-up     exit 0 if setup has been run
+	  is-set-up     exit 0 if setup has been run and the ESP is mounted,
+	                2 if the firmware entry exists but the ESP is not mounted,
+	                1 if setup has not been run
 	  remove        remove the EAC files from the ESP and the firmware entry
 
 	Settings: $CONF (ESP=, CMDLINE=, DRACUT_ARGS=())
@@ -90,7 +92,18 @@ eac_cmdline() {
 
 entry_dir() { echo "$1/$(machine_id)/linux-cachyos-eac"; }
 
-is_set_up() { local esp; esp=$(find_esp 2>/dev/null) || return 1; [[ -f $esp/loader/entries/cachyos-eac.conf ]]; }
+# 0: set up and the ESP is mounted
+# 2: the firmware entry exists, but the ESP (or its loader entry) is not there,
+#    usually because the ESP is not mounted
+# 1: not set up
+is_set_up() {
+	local esp
+	if esp=$(find_esp 2>/dev/null) && [[ -f $esp/loader/entries/cachyos-eac.conf ]]; then
+		return 0
+	fi
+	[[ -n $(firmware_entry 2>/dev/null) ]] && return 2
+	return 1
+}
 
 count_sigs() { sbverify --list "$1" 2>/dev/null | grep -c '^signature' || true; }
 
@@ -162,7 +175,9 @@ cmd_setup() {
 cmd_boot() {
 	need_root
 	local num
-	is_set_up || die "run cachyos-eac setup first"
+	# The files stay on the ESP even when it is not mounted, so rc 2 is fine here
+	local rc=0; is_set_up || rc=$?
+	[[ $rc -ne 1 ]] || die "run cachyos-eac setup first"
 	num=$(firmware_entry); [[ -n $num ]] || die "no firmware entry \"$LABEL\""
 	efibootmgr --quiet --bootnext "$num"
 	echo "BootNext set to $num; rebooting"

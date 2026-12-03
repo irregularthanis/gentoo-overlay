@@ -28,7 +28,18 @@ src_install() {
 }
 
 pkg_postinst() {
-	if command -v cachyos-eac >/dev/null && cachyos-eac is-set-up; then
-		cachyos-eac sync-loader || ewarn "Updating systemd-boot on the ESP failed"
-	fi
+	command -v cachyos-eac >/dev/null || return
+
+	local rc=0
+	cachyos-eac is-set-up || rc=$?
+	case ${rc} in
+		0)
+			cachyos-eac sync-loader || ewarn "Updating systemd-boot on the ESP failed"
+			;;
+		2)
+			ewarn "The EAC boot entry exists, but its ESP is not mounted, so the signed"
+			ewarn "systemd-boot on it was not updated. Mount the ESP and run:"
+			ewarn "  cachyos-eac sync-loader"
+			;;
+	esac
 }

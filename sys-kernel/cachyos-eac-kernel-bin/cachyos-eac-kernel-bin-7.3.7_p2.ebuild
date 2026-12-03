@@ -31,7 +31,7 @@ BDEPEND="$(unpacker_src_uri_depends)"
 
 RDEPEND="
 	sys-apps/kmod[zstd]
-	app-admin/cachyos-eac-tools
+	>=app-admin/cachyos-eac-tools-0.2
 "
 
 src_install() {
@@ -46,12 +46,24 @@ src_install() {
 
 pkg_postinst() {
 	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
-	if command -v cachyos-eac >/dev/null && cachyos-eac is-set-up; then
-		cachyos-eac sync "${KV}" || ewarn "cachyos-eac sync failed; the EAC boot entry may be stale"
-	else
-		elog "Kernel ${KV} installed. To set up the EAC boot entry, see:"
-		elog "  cachyos-eac --help"
-	fi
+
+	local rc=0
+	cachyos-eac is-set-up || rc=$?
+	case ${rc} in
+		0)
+			cachyos-eac sync "${KV}" ||
+				ewarn "cachyos-eac sync failed; the EAC boot entry still has the old kernel"
+			;;
+		2)
+			ewarn "The EAC boot entry exists, but its ESP is not mounted, so it was"
+			ewarn "not updated and still boots the previous kernel. Mount the ESP and run:"
+			ewarn "  cachyos-eac sync ${KV}"
+			;;
+		*)
+			elog "Kernel ${KV} installed. To set up the EAC boot entry, run:"
+			elog "  cachyos-eac setup"
+			;;
+	esac
 }
 
 pkg_postrm() {
