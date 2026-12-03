@@ -39,7 +39,7 @@ CachyOS ships a kernel and a systemd-boot binary that meet these requirements, b
 Run the firmware steps yourself, in this order. If Secure Boot is turned on before your normal boot chain is signed, your system will not boot until you turn it off again.
 
 1. Enable the overlay (see the [README](README.md)) and run `emerge sys-kernel/cachyos-eac-kernel-bin`. This also pulls in the other packages.
-2. Mount the ESP and run `cachyos-eac setup`. It copies the signed systemd-boot, kernel and initramfs to the ESP and creates a firmware boot entry that is not added to BootOrder.
+2. Mount the ESP and run `cachyos-eac setup`. It copies the signed systemd-boot, kernel and initramfs to the ESP and creates a firmware boot entry and adds it to the end of `BootOrder`. Your normal boot stays first, and the entry shows up in the firmware's one-time boot menu. To boot it once without the menu, run `cachyos-eac boot`.
 3. Enable the firmware TPM (fTPM or PTT) in your firmware settings.
 4. Sign your normal boot chain with your own key. Create keys with `sbctl create-keys`, then sign your bootloader and kernel. GRUB needs `--disable-shim-lock` and its modules built into the EFI image.
 5. In Setup Mode, run `sbctl enroll-keys --microsoft --custom`. This enrolls your key, the Microsoft keys and the CachyOS EAC CA. Never enroll the CachyOS EAC CA as a MOK key.

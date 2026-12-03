@@ -170,6 +170,20 @@ firmware_entry() {
 	efibootmgr | grep -F "$LABEL" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1
 }
 
+# Put the EAC entry last in BootOrder. Some firmware (e.g. ASUS/AMI) only lists
+# BootOrder entries in its one-time boot menu. Last keeps the normal boot the
+# default.
+append_boot_order() {
+	local num order
+	num=$(firmware_entry); [[ -n $num ]] || return 0
+	order=$(efibootmgr | sed -n 's/^BootOrder: //p')
+	if [[ ,$order, == *,$num,* ]]; then
+		return 0
+	fi
+	efibootmgr --quiet --bootorder "${order:+$order,}$num"
+	echo "Added $num to the end of BootOrder (${order:+$order,}$num)"
+}
+
 cmd_setup() {
 	need_root
 	local esp src disk part
@@ -181,11 +195,11 @@ cmd_setup() {
 		src=$(findmnt -no SOURCE "$esp")
 		disk=/dev/$(lsblk -no PKNAME "$src")
 		part=$(cat "/sys/class/block/${src##*/}/partition")
-		# --create-only leaves BootOrder alone: the normal boot stays the default
 		efibootmgr --quiet --create-only --disk "$disk" --part "$part" \
 			--label "$LABEL" --loader '\EFI\cachyos-eac\systemd-bootx64.efi'
-		echo "Created firmware boot entry \"$LABEL\" (not in BootOrder)"
+		echo "Created firmware boot entry \"$LABEL\""
 	fi
+	append_boot_order
 	echo "Setup done. Enroll the CachyOS EAC CA and enable Secure Boot (see README), then: cachyos-eac boot"
 }
 

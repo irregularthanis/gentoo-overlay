@@ -25,7 +25,7 @@ All packages are keyworded `~amd64`.
 | [`sys-kernel/cachyos-eac-kernel-bin`](#sys-kernelcachyos-eac-kernel-bin) | 7.3.7_p2 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](#sys-bootsystemd-boot-cachyos-signed-bin) | 262.2.1_p1 | systemd-boot signed by CachyOS |
 | [`app-crypt/cachyos-eac-signing-key`](#app-cryptcachyos-eac-signing-key) | 1_p2 | CachyOS EAC CA certificate |
-| [`app-admin/cachyos-eac-tools`](#app-admincachyos-eac-tools) | 0.3 | Sets up and checks the EAC boot entry |
+| [`app-admin/cachyos-eac-tools`](#app-admincachyos-eac-tools) | 0.4 | Sets up and checks the EAC boot entry |
 
 ### Easy Anti-Cheat (CachyOS EAC kernel)
 
@@ -64,7 +64,7 @@ The CachyOS EAC CA certificate, which the firmware uses to verify the kernel and
 
 | Command | What it does |
 |---|---|
-| `cachyos-eac setup` | Copies the signed systemd-boot, the kernel and a dracut-built initramfs to the ESP. Writes the loader entry with the EAC kernel options and adds a firmware boot entry outside `BootOrder`, so your normal boot stays the default. |
+| `cachyos-eac setup` | Copies the signed systemd-boot, the kernel and a dracut-built initramfs to the ESP. Writes the loader entry with the EAC kernel options and adds a firmware boot entry at the end of `BootOrder`, so your normal boot stays the default and the entry appears in firmware boot menus that only list `BootOrder` entries (e.g. ASUS). |
 | `cachyos-eac sync [version]` | Rebuilds the initramfs for the newest (or given) EAC kernel and updates the ESP copy. |
 | `cachyos-eac sync-loader` | Updates the signed systemd-boot on the ESP. |
 | `cachyos-eac boot` | Sets `BootNext` to the EAC entry and reboots, for one boot. |
