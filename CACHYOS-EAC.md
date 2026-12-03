@@ -121,6 +121,8 @@ This part depends on your boot loader. The commands below are for **GRUB with Ge
 
    If GRUB doesn't start, boot the EAC entry from the firmware boot menu and restore `grubx64.efi.bak`.
 
+   If sbctl says `failed to find EFI system partition`, your ESP's partition type is probably not "EFI System" (check with `lsblk -o NAME,PARTTYPENAME`). The firmware still boots from it, but sbctl finds the ESP by its type. Tell sbctl where it is with `ESP_PATH=/boot sbctl verify`, or change the type with `sgdisk -t <n>:ef00 /dev/<disk>`. `cachyos-eac` doesn't depend on the partition type.
+
 **Never run `sbctl sign` on the EAC files** (the signed systemd-boot or the EAC kernel on the ESP). A second signature makes EAC reject the boot. `cachyos-eac status` checks for this.
 
 ### Stage C: enroll keys and enable Secure Boot
