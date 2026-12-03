@@ -402,6 +402,7 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 | `status`: `… N signatures, EAC needs the CachyOS signature only` | Something re-signed an EAC file, often an sbctl hook. Run `cachyos-eac sync` and `cachyos-eac sync-loader` to restore clean copies, and remove those files from sbctl's list (`sbctl remove-file <path>`). |
 | `status`: `CachyOS EAC CA is not enrolled in db` with tools 0.5 or older | A tool bug. Update to `cachyos-eac-tools-0.6`. |
 | Clock is hours off after booting Windows | Set `RealTimeIsUniversal` in Windows ([Before you start](#before-you-start)), then in Linux sync once with `ntpd -gq` (or `chronyc makestep`) and run `hwclock --systohc --utc`. |
+| Game: "This game requires iommu.passthrough=0 and intel_iommu=on at boot" | The running boot lacks `intel_iommu=on`, even on AMD. Update to tools 0.7 or newer, run `cachyos-eac sync`, and reboot into the EAC entry. `grep intel_iommu=on /proc/cmdline` must match. |
 | `status`: `intel_iommu=on missing from the command line` | The EAC entry was set up with tools 0.6 or older. Run `cachyos-eac sync` with the ESP mounted, then reboot into the entry. |
 | eclean-kernel: `No vmlinuz found … Aborting` | Its layout detection switched to BLS because of `<ESP>/loader/entries/`. Use `eclean-kernel -L std`; see [Cleaning old kernels with eclean-kernel](#cleaning-old-kernels-with-eclean-kernel). |
 | `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
