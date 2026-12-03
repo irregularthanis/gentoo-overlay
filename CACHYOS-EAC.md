@@ -44,7 +44,7 @@ Status of each step on a real machine (Gentoo, GRUB on a FAT `/boot` that is als
 | Stage | Tested |
 |---|---|
 | A. Install and boot the EAC kernel with Secure Boot off | ✅ |
-| B. Sign your normal boot chain | ✅ keys and signing; ⏳ reboot through the new GRUB |
+| B. Sign your normal boot chain | ✅ |
 | C. Enroll keys and enable Secure Boot | ⏳ not yet |
 
 ### Stage A: install and boot the EAC kernel
