@@ -2,7 +2,7 @@
 
 These packages repackage CachyOS's signed EAC kernel (`linux-cachyos-eac`) and its signed boot files. The goal is to meet Easy Anti-Cheat Linux v2's requirements (needed for Fortnite on Linux) from a separate boot entry on a Gentoo system.
 
-> **Status: experimental.** The packages install, and the signed files are byte-identical to CachyOS's. No one has tested this overlay against EAC yet. This project is not affiliated with CachyOS, Epic Games or Gentoo.
+> **Status: experimental.** The signed files are byte-identical to CachyOS's, and the EAC kernel boots a Gentoo system. Secure Boot enrollment and EAC itself have not been tested yet; see [Setup](#setup) for each step's status. This project is not affiliated with CachyOS, Epic Games or Gentoo.
 
 ## Contents
 
@@ -11,6 +11,7 @@ These packages repackage CachyOS's signed EAC kernel (`linux-cachyos-eac`) and i
 - [Setup](#setup)
 - [Versions](#versions)
 - [Caveats](#caveats)
+- [Further reading](#further-reading)
 
 ## Approach
 
@@ -36,15 +37,117 @@ CachyOS ships a kernel and a systemd-boot binary that meet these requirements, b
 
 ## Setup
 
-Run the firmware steps yourself, in this order. If Secure Boot is turned on before your normal boot chain is signed, your system will not boot until you turn it off again.
+Setup has three stages, from safest to riskiest. Secure Boot stays off until stage C. If you turn it on before your normal boot chain is signed (stage B), your normal entry won't boot until you turn it off again. Nothing is lost, but it's a scare you can avoid.
 
-1. Enable the overlay (see the [README](README.md)) and run `emerge sys-kernel/cachyos-eac-kernel-bin`. This also pulls in the other packages.
-2. Mount the ESP and run `cachyos-eac setup`. It copies the signed systemd-boot, kernel and initramfs to the ESP and creates a firmware boot entry and adds it to the end of `BootOrder`. Your normal boot stays first, and the entry shows up in the firmware's one-time boot menu. To boot it once without the menu, run `cachyos-eac boot`.
-3. Enable the firmware TPM (fTPM or PTT) in your firmware settings.
-4. Sign your normal boot chain with your own key. Create keys with `sbctl create-keys`, then sign your bootloader and kernel. GRUB needs `--disable-shim-lock` and its modules built into the EFI image.
-5. In Setup Mode, run `sbctl enroll-keys --microsoft --custom`. This enrolls your key, the Microsoft keys and the CachyOS EAC CA. Never enroll the CachyOS EAC CA as a MOK key.
-6. Enable Secure Boot. Check that your normal entry still boots.
-7. Run `cachyos-eac boot` to boot the EAC entry once, then `cachyos-eac status` to check it.
+Status of each step on a real machine (Gentoo, GRUB on a FAT `/boot` that is also the ESP, AMD GPU):
+
+| Stage | Tested |
+|---|---|
+| A. Install and boot the EAC kernel with Secure Boot off | ✅ |
+| B. Sign your normal boot chain | ✅ keys and signing; ⏳ reboot through the new GRUB |
+| C. Enroll keys and enable Secure Boot | ⏳ not yet |
+
+### Stage A: install and boot the EAC kernel
+
+Run as root:
+
+```sh
+emerge sys-kernel/cachyos-eac-kernel-bin     # pulls in the other packages
+mount /dev/<esp> /boot                       # or /efi; see "Mounting the ESP"
+cachyos-eac setup
+cachyos-eac boot                             # one boot only; or pick the entry in the firmware boot menu
+```
+
+`cachyos-eac setup` copies the signed systemd-boot, the kernel and a dracut-built initramfs to the ESP. It also creates a firmware boot entry at the end of `BootOrder`, so your normal boot stays the default. In the EAC boot, `cachyos-eac status` should pass every kernel check (lockdown, BPF LSM, module signatures, kexec, BTF, IOMMU). Only the Secure Boot, db and PCR 7 checks fail until stage C.
+
+Check that your hardware works there: network, audio, GPU, mounts. Modules from outside the kernel tree (DKMS, `ryzen_smu`, NVIDIA's driver) won't load.
+
+### Stage B: sign your normal boot chain
+
+This part depends on your boot loader. The commands below are for **GRUB with Gentoo's `installkernel`** (`USE="grub dracut"`), with kernels at `/boot/kernel-<version>`. For other setups, see the [Gentoo wiki's Secure Boot page](https://wiki.gentoo.org/wiki/Secure_Boot).
+
+1. **Create your keys** and back up `/var/lib/sbctl/keys` somewhere private, such as an encrypted USB stick. Anyone with the private key can sign software your firmware will trust.
+
+   ```sh
+   sbctl create-keys
+   ```
+
+2. **Reinstall GRUB for Secure Boot without shim.** Without shim, GRUB under Secure Boot won't load modules from disk, so build the ones you need into the EFI image. `--disable-shim-lock` lets the firmware verify the kernel's signature instead. `--no-nvram` leaves your firmware boot entries alone. Keep a backup of the old image.
+
+   ```sh
+   cp /boot/EFI/gentoo/grubx64.efi /boot/EFI/gentoo/grubx64.efi.bak
+   grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=gentoo \
+     --no-nvram --disable-shim-lock \
+     --modules="part_gpt part_msdos fat ext2 normal boot linux chain configfile echo test \
+   search search_fs_uuid search_fs_file search_label loadenv gzio all_video efi_gop \
+   gfxterm gfxterm_background gfxmenu font png jpeg tga regexp probe tpm minicmd sleep \
+   reboot halt true cat ls keystatus bli gettext"
+   ```
+
+   Add modules your `grub.cfg` needs that aren't listed (check its `insmod` lines). Root on Btrfs, LVM or LUKS needs `btrfs`, `lvm` or `cryptodisk luks2`.
+
+3. **Sign GRUB and your kernels.** `-s` adds them to sbctl's list, so `sbctl sign-all` can re-sign them later.
+
+   ```sh
+   sbctl sign -s /boot/EFI/gentoo/grubx64.efi
+   sbctl sign -s /boot/kernel-<version>          # each kernel you want to keep bootable
+   ```
+
+4. **Sign future kernels automatically.** sbctl's own kernel-install hook expects the Boot Loader Specification layout (`<entry>/linux`), not `/boot/kernel-<version>`, so disable it and add one for this layout:
+
+   ```sh
+   ln -sf /dev/null /etc/kernel/install.d/91-sbctl.install
+   cat > /etc/kernel/install.d/95-sbctl-gentoo.install <<'EOF'
+   #!/bin/sh
+   # Sign Gentoo kernels installed to /boot/kernel-<version> with the sbctl db key.
+   # Never touches *-cachyos-eac kernels: those must keep the CachyOS signature only.
+   [ "$1" = add ] || exit 0
+   case "$2" in *-cachyos-eac) exit 0 ;; esac
+   img="/boot/kernel-$2"
+   [ -f "$img" ] || exit 0
+   sbctl sign -s "$img"
+   EOF
+   chmod +x /etc/kernel/install.d/95-sbctl-gentoo.install
+   ```
+
+   Gentoo distribution kernels (`sys-kernel/gentoo-kernel`) can sign themselves instead: set `USE=secureboot` and `SECUREBOOT_SIGN_KEY`/`SECUREBOOT_SIGN_CERT`, as described on the wiki page above.
+
+5. **Check, then reboot through the new GRUB** with Secure Boot still off. Your usual menu should come up and boot your kernel.
+
+   ```sh
+   sbctl verify                                  # lists the EAC files as unsigned: correct, leave them alone
+   cachyos-eac status | grep -E 'systemd-boot|vmlinuz'   # must still say "CachyOS signature only"
+   ```
+
+   If GRUB doesn't start, boot the EAC entry from the firmware boot menu and restore `grubx64.efi.bak`.
+
+**Never run `sbctl sign` on the EAC files** (the signed systemd-boot or the EAC kernel on the ESP). A second signature makes EAC reject the boot. `cachyos-eac status` checks for this.
+
+### Stage C: enroll keys and enable Secure Boot
+
+1. Enable the firmware TPM (fTPM or PTT) if `/dev/tpm0` doesn't exist in the EAC boot.
+2. If Windows uses BitLocker, save its recovery key first. Changing Secure Boot keys triggers a recovery prompt.
+3. In the firmware settings, clear the Secure Boot keys to enter Setup Mode.
+4. Boot your normal entry, then enroll your key, Microsoft's keys and the CachyOS EAC CA:
+
+   ```sh
+   sbctl enroll-keys --microsoft --custom
+   ```
+
+   `--microsoft` is required on most PCs. GPU option ROMs and Windows are signed by Microsoft, and without its keys you may get no display before the OS loads. Never enroll the CachyOS EAC CA as a MOK key.
+5. Enable Secure Boot in the firmware. Check that your normal entry and Windows still boot.
+6. Boot the EAC entry and run `cachyos-eac status`. All checks should pass.
+
+### Kernel and GRUB updates
+
+- **Your own kernels:** `make install` (through `installkernel`) copies the kernel to `/boot`, regenerates `grub.cfg` and, with the stage B hook, signs it. `/boot` must be mounted. A kernel copied by hand must be signed with `sbctl sign -s`. Check with `sbctl list-files`.
+- **GRUB:** updating `sys-boot/grub` doesn't change the EFI image; only `grub-install` does. If you run it again, use the stage B command, then `sbctl sign-all`. `grub-mkconfig` alone needs nothing.
+- **The EAC kernel:** new versions come in through `emerge` as new slots. With the ESP mounted, the ebuild runs `cachyos-eac sync`, which copies the new kernel to the ESP and rebuilds its initramfs. Otherwise it warns you to run that later. It is never signed with your key.
+- **Firmware keys** don't need to change for any of these.
+
+### Losing your keys
+
+Files you've already signed keep booting, because the firmware holds your certificate, not `/var/lib/sbctl`. You can't sign new kernels or GRUB images, though. To recover, clear the Secure Boot keys in the firmware, then run stage B steps 1 and 3 and stage C steps 4 and 5 again. Disabling Secure Boot also lets everything boot again, but EAC won't pass until you're done.
 
 ### Mounting the ESP
 
@@ -75,4 +178,12 @@ Every CachyOS release of `linux-cachyos-eac` gets its own ebuild and slot, so se
 - Only kernel modules signed when CachyOS built the kernel will load. DKMS and other out-of-tree modules will not.
 - Adding the CachyOS key to the Secure Boot db may trigger BitLocker recovery on Windows dual-boot systems.
 - Whether Epic accepts this setup on a non-CachyOS system has not been verified.
+
+## Further reading
+
+- [CachyOS wiki: Easy Anti-Cheat (Linux v2)](https://wiki.cachyos.org/configuration/easy_anti_cheat/): the upstream setup this overlay follows
+- [Gentoo wiki: Secure Boot](https://wiki.gentoo.org/wiki/Secure_Boot): keys, signing and boot loaders on Gentoo
+- [sbctl](https://github.com/Foxboron/sbctl): the Secure Boot key manager used here
+- [Epic: Easy Anti-Cheat Linux v2](https://onlineservices.epicgames.com/news/introducing-easy-anti-cheat-linux-v2): the requirements (needs an Epic account to read)
+- [CACHYOS-EAC-FINDINGS.md](CACHYOS-EAC-FINDINGS.md): how the CachyOS packages were checked
 
