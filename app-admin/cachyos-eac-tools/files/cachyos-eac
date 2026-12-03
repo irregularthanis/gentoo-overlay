@@ -19,8 +19,10 @@ EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
 EFI_DB=d719b2cb-3d3a-4596-a3bc-dad00e67656f
 # The commas are part of the lsm= value
 # shellcheck disable=SC2054
+# Same options, in the same order, as CachyOS's eac-setup. intel_iommu=on is
+# added on every CPU, as upstream does; it has no effect on AMD.
 EAC_OPTS=(lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0
-          module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1)
+          intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1)
 # Options from the running command line that would conflict with EAC_OPTS
 DROP_OPTS=(BOOT_IMAGE initrd lockdown lsm security iommu iommu.passthrough amd_iommu
            intel_iommu module.sig_enforce sysctl.kernel.kexec_load_disabled)

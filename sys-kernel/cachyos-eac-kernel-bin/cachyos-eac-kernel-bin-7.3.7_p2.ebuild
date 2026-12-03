@@ -31,7 +31,7 @@ BDEPEND="$(unpacker_src_uri_depends)"
 
 RDEPEND="
 	sys-apps/kmod[zstd]
-	>=app-admin/cachyos-eac-tools-0.6
+	>=app-admin/cachyos-eac-tools-0.7
 "
 
 src_install() {

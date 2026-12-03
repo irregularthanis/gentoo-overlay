@@ -39,7 +39,7 @@ Before copying anything, `setup`, `sync` and `sync-loader` check that the kernel
 | `CMDLINE` | the running command line | Base kernel command line for the EAC entry. Options that conflict with EAC's (`lockdown`, `lsm`, `iommu*`, `module.sig_enforce`, …) are dropped, and EAC's own are appended. Must contain `root=`. |
 | `DRACUT_ARGS` | none | Extra `dracut` arguments for the EAC initramfs, as a bash array |
 
-The EAC options always appended: `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`.
+The EAC options always appended: `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`. `intel_iommu=on` is added on every CPU, as CachyOS's `eac-setup` does; it has no effect on AMD.
 
 ## What status checks
 

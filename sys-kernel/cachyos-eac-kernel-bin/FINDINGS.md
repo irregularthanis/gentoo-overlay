@@ -38,7 +38,7 @@ The initramfs is built locally on CachyOS too (mkinitcpio) and is not signed. A 
 - The firmware starts the CachyOS-signed systemd-boot from `ESP/EFI/cachyos-eac/systemd-bootx64.efi`, through a firmware boot entry of its own (`efibootmgr --create-only`). Starting the EAC kernel from GRUB, rEFInd or Limine does not pass.
 - The kernel and initramfs are copied to `ESP/<machine-id>/linux-cachyos-eac/{vmlinuz,initramfs}`, because systemd-boot cannot read `/boot` on the root filesystem.
 - The loader entry is `ESP/loader/entries/cachyos-eac.conf`, with `title`, `linux`, `initrd` and `options` lines.
-- Required options, appended to the normal command line: `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`. Intel CPUs also need `intel_iommu=on`.
+- Required options, appended to the normal command line: `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`. CachyOS's `eac-setup` also adds `intel_iommu=on` on every CPU, while its `eac-status` only checks it on Intel; `cachyos-eac` (0.7 and later) adds it everywhere, like `eac-setup`.
 - Key enrollment uses sbctl. In Setup Mode: `sbctl create-keys`, then `sbctl enroll-keys` with Microsoft keys and the custom CA. To add only the CA to existing keys: `sbctl enroll-keys --append --partial db --custom --ignore-immutable`. The CA goes in db, never in MOK.
 
 ## What eac-status checks

@@ -124,7 +124,7 @@ cat /boot/loader/entries/cachyos-eac.conf
 efibootmgr | grep -E 'BootOrder|Easy Anti-Cheat'
 ```
 
-- The loader entry has your `root=` and other options, followed by `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`.
+- The loader entry has your `root=` and other options, followed by `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`.
 - `BootOrder` still starts with your normal entry, and the EAC entry is last.
 
 ### A3. Test boot
@@ -143,7 +143,7 @@ mount /dev/<esp> /boot
 cachyos-eac status
 ```
 
-Expected at this stage: every kernel check is `[ OK ]` (the five command-line options, lockdown, BPF LSM, module signatures, kexec, BTF, IOMMU). These fail until stage C:
+Expected at this stage: every kernel check is `[ OK ]` (the six command-line options, lockdown, BPF LSM, module signatures, kexec, BTF, IOMMU). These fail until stage C:
 
 ```
 [FAIL] Secure Boot is disabled
@@ -330,6 +330,7 @@ Expected, all `[ OK ]` except the AMD GPU warning:
 [ OK ] lockdown=integrity
 [ OK ] lsm=landlock,lockdown,yama,integrity,bpf
 [ OK ] iommu.passthrough=0
+[ OK ] intel_iommu=on
 [ OK ] module.sig_enforce=1
 [ OK ] sysctl.kernel.kexec_load_disabled=1
 [ OK ] Lockdown: integrity
@@ -387,6 +388,7 @@ In the EAC boot, install the Epic Games Launcher and launch Fortnite. From the [
 | `status`: `… N signatures, EAC needs the CachyOS signature only` | Something re-signed an EAC file, often an sbctl hook. Run `cachyos-eac sync` and `cachyos-eac sync-loader` to restore clean copies, and remove those files from sbctl's list (`sbctl remove-file <path>`). |
 | `status`: `CachyOS EAC CA is not enrolled in db` with tools 0.5 or older | A tool bug. Update to `cachyos-eac-tools-0.6`. |
 | Clock is hours off after booting Windows | Set `RealTimeIsUniversal` in Windows ([Before you start](#before-you-start)), then in Linux sync once with `ntpd -gq` (or `chronyc makestep`) and run `hwclock --systohc --utc`. |
+| `status`: `intel_iommu=on missing from the command line` | The EAC entry was set up with tools 0.6 or older. Run `cachyos-eac sync` with the ESP mounted, then reboot into the entry. |
 | `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
 
 ## Package details
