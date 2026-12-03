@@ -52,7 +52,7 @@ Your normal chain (for example firmware → GRUB → your kernel) gets signed wi
 ## Requirements
 
 - x86-64 UEFI machine with TPM 2.0 (firmware TPM is fine: AMD fTPM, Intel PTT)
-- **AMD or Intel GPU.** NVIDIA's driver is not supported yet; see [GPU support](#gpu-support).
+- **AMD or Intel GPU.** NVIDIA support is in beta and untested; see [GPU support](#gpu-support).
 - No out-of-tree modules needed for booting. DKMS, ZFS and `ryzen_smu` don't load in the EAC entry.
 - An ESP (FAT EFI partition) with about 50 MB free
 - `sys-apps/kmod` with `zstd`, which is the default
@@ -453,7 +453,9 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 
 ### GPU support
 
-AMD and Intel GPUs work, because their drivers are part of the kernel. **NVIDIA is not supported yet.** Its driver modules are built outside the kernel. Gentoo's `nvidia-drivers` builds them locally, so they're unsigned and won't load under `module.sig_enforce=1`. CachyOS publishes signed NVIDIA modules for each EAC kernel (`linux-cachyos-eac-nvidia-open` for Turing and newer, `linux-cachyos-eac-nvidia-580xx` for Maxwell to Volta). NVIDIA's userspace libraries must be the exact same version, though. For 7.3.7-2, that's 620.85.02 for the open modules (not in Gentoo yet) and 580.196.07 for 580xx (in Gentoo).
+AMD and Intel GPUs work, because their drivers are part of the kernel.
+
+**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules (in Gentoo) and 620.85.02 for the open modules (not in Gentoo yet). Nobody has booted them on Gentoo yet, so read that package's README first.
 
 ## Further reading
 

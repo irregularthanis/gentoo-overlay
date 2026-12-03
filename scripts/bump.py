@@ -37,6 +37,14 @@ PACKAGES = {
     "sys-kernel/cachyos-eac-kernel-bin": ("linux-cachyos-eac", "x86_64/cachyos", kernel_pv),
     "sys-boot/systemd-boot-cachyos-signed-bin": ("systemd-boot-cachyos-signed", "x86_64/cachyos", sdboot_pv),
     "app-crypt/cachyos-eac-signing-key": ("cachyos-eac-signing-key", "x86_64/cachyos", kernel_pv),
+    # Versioned like the kernel; also carries the matching NVIDIA driver versions
+    "x11-drivers/cachyos-eac-nvidia-bin": ("linux-cachyos-eac-nvidia-open", "x86_64/cachyos", kernel_pv),
+}
+
+# NVIDIA module package -> (ebuild variable, userspace package in its DEPENDS)
+NVIDIA_VARIANTS = {
+    "linux-cachyos-eac-nvidia-open": ("NV_OPEN_VER", "nvidia-utils"),
+    "linux-cachyos-eac-nvidia-580xx": ("NV_580_VER", "nvidia-580xx-utils"),
 }
 
 def mirror_has(url):
@@ -58,9 +66,12 @@ def upstream_urls(cp, pv):
     else:
         ver = f"{base}-{rel}"
     arch = "any" if cp.startswith("app-crypt/") else "x86_64"
-    urls = [f"{MIRROR}/{repo}/{name}-{ver}-{arch}.pkg.tar.zst"]
-    if cp.startswith("sys-kernel/"):
-        urls.append(f"{MIRROR}/x86_64_v3/cachyos-v3/{name}-{ver}-{arch}.pkg.tar.zst")
+    names = list(NVIDIA_VARIANTS) if cp.startswith("x11-drivers/") else [name]
+    urls = []
+    for n in names:
+        urls.append(f"{MIRROR}/{repo}/{n}-{ver}-{arch}.pkg.tar.zst")
+        if cp.startswith(("sys-kernel/", "x11-drivers/")):
+            urls.append(f"{MIRROR}/x86_64_v3/cachyos-v3/{n}-{ver}-{arch}.pkg.tar.zst")
     return urls
 
 def prune(cp, current_pv, dry):
@@ -81,19 +92,47 @@ def repo_versions(repo):
     with urllib.request.urlopen(req, timeout=60) as r:
         data = r.read()
     out = {}
+    DEPENDS.setdefault(repo, {})
     with tarfile.open(fileobj=io.BytesIO(data)) as t:
         for m in t.getmembers():
             if not m.name.endswith("/desc"):
                 continue
-            fields, key = {}, None
+            fields, key, deps = {}, None, []
             for line in t.extractfile(m).read().decode().splitlines():
                 if line.startswith("%") and line.endswith("%"):
                     key = line.strip("%")
                 elif line and key:
                     fields.setdefault(key, line)
+                    if key == "DEPENDS":
+                        deps.append(line)
             ver = fields["VERSION"].split(":", 1)[-1]   # drop epoch
             out[fields["NAME"]] = ver
+            DEPENDS[repo][fields["NAME"]] = deps
     return out
+
+DEPENDS = {}
+
+# Rewrite NV_OPEN_VER / NV_580_VER in an NVIDIA ebuild from the module
+# packages' DEPENDS (e.g. nvidia-utils=620.85.02).
+def update_nvidia_versions(ebuild, repo, kernel_ver, dry):
+    text = ebuild.read_text()
+    for pkg, (var, utils) in NVIDIA_VARIANTS.items():
+        deps = DEPENDS[repo].get(pkg, [])
+        if VERSIONS[repo].get(pkg) != kernel_ver:
+            print(f"  {pkg} is not at {kernel_ver} yet ({VERSIONS[repo].get(pkg)}); check before releasing",
+                  file=sys.stderr)
+        ver = next((d.split("=", 1)[1] for d in deps if d.startswith(utils + "=")), None)
+        if not ver:
+            print(f"  could not find {utils}= in {pkg} DEPENDS", file=sys.stderr)
+            continue
+        new = re.sub(rf'^{var}="[^"]*"', f'{var}="{ver}"', text, flags=re.M)
+        if new != text:
+            print(f"  {var} -> {ver}")
+            text = new
+    if not dry:
+        ebuild.write_text(text)
+
+VERSIONS = {}
 
 def vkey(pv):
     return [int(x) if x.isdigit() else x for x in re.split(r"[._p]+", pv)]
@@ -104,6 +143,7 @@ def main():
     cache = {}
     for cp, (name, repo, mapper) in PACKAGES.items():
         cache.setdefault(repo, repo_versions(repo))
+        VERSIONS[repo] = cache[repo]
         upstream = cache[repo].get(name)
         if not upstream:
             print(f"{cp}: {name} not found in {repo}", file=sys.stderr)
@@ -116,11 +156,15 @@ def main():
             prune(cp, pv, dry)
         if target.exists():
             print(f"{cp}: {pv} up to date")
+            if cp.startswith("x11-drivers/"):
+                update_nvidia_versions(target, repo, upstream, dry=True)
             continue
         existing = sorted(pkgdir.glob(f"{pn}-*.ebuild"), key=lambda p: vkey(p.stem[len(pn) + 1:]))
         print(f"{cp}: new version {upstream} -> {pv} (from {existing[-1].name})")
         if not dry:
             shutil.copy(existing[-1], target)
+        if cp.startswith("x11-drivers/"):
+            update_nvidia_versions(target if not dry else existing[-1], repo, upstream, dry)
 
 if __name__ == "__main__":
     main()

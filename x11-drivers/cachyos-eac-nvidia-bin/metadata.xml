@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>evil.arthanis@gmail.com</email>
+		<name>irregularthanis</name>
+	</maintainer>
+	<use>
+		<flag name="kernel-open">Install NVIDIA's open kernel modules (Turing / RTX 20 and newer) instead of the 580xx proprietary modules (Maxwell, Pascal, Volta and newer)</flag>
+		<flag name="x86-64-v3">Use the modules built for CachyOS's x86-64-v3 kernel; must match <pkg>sys-kernel/cachyos-eac-kernel-bin</pkg></flag>
+	</use>
+	<upstream>
+		<remote-id type="github">CachyOS/linux-cachyos</remote-id>
+	</upstream>
+</pkgmetadata>
