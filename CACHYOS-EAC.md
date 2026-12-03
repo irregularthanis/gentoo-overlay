@@ -72,7 +72,6 @@ Every CachyOS release of `linux-cachyos-eac` gets its own ebuild and slot, so se
 ## Caveats
 
 - **NVIDIA is not supported yet.** The proprietary and open NVIDIA drivers are out-of-tree modules. Gentoo's `nvidia-drivers` builds them locally, so they are unsigned and won't load under `module.sig_enforce=1`. CachyOS publishes signed NVIDIA modules for each EAC kernel (`linux-cachyos-eac-nvidia-open` for Turing and newer, `linux-cachyos-eac-nvidia-580xx` for Maxwell to Volta). NVIDIA's userspace libraries must be the exact same version as the module, though. Supporting them would mean pinning `x11-drivers/nvidia-drivers` to the version CachyOS built against. For the 7.3.7-2 kernel, that's 620.85.02 for the open modules (not in Gentoo yet) and 580.196.07 for 580xx (available in Gentoo). The NVIDIA modules for your normal kernel would be unaffected.
-
 - Only kernel modules signed when CachyOS built the kernel will load. DKMS and other out-of-tree modules will not.
 - Adding the CachyOS key to the Secure Boot db may trigger BitLocker recovery on Windows dual-boot systems.
 - Whether Epic accepts this setup on a non-CachyOS system has not been verified.
