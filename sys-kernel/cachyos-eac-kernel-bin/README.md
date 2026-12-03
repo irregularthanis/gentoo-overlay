@@ -360,6 +360,14 @@ echo 'games-util/heroic-bin ~amd64' > /etc/portage/package.accept_keywords/heroi
 emerge -av games-util/heroic-bin
 ```
 
+Raise the memory map limit. Gentoo keeps the kernel default of 65530. Fortnite under Proton goes over it when leaving a Battle Royale match, and the game crashes on the way back to the lobby. Arch, Fedora and Ubuntu ship 1048576, and SteamOS and CachyOS ship more:
+
+```sh
+echo 'vm.max_map_count = 1048576' > /etc/sysctl.d/80-game-compat.conf
+sysctl --system
+sysctl vm.max_map_count                       # vm.max_map_count = 1048576
+```
+
 In Heroic:
 
 1. Log in to Epic.
@@ -374,6 +382,7 @@ Boot the EAC entry, then check:
 
 ```sh
 grep -o 'intel_iommu=on' /proc/cmdline        # intel_iommu=on
+sysctl vm.max_map_count                       # 1048576 or more
 timedatectl                                   # correct local time
 cachyos-eac status                            # all [ OK ]
 ```
@@ -439,6 +448,7 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 | `status`: `CachyOS EAC CA is not enrolled in db` with tools 0.5 or older | A tool bug. Update to `cachyos-eac-tools-0.6`. |
 | Clock is hours off after booting Windows | Set `RealTimeIsUniversal` in Windows ([Before you start](#before-you-start)), then in Linux sync once with `ntpd -gq` (or `chronyc makestep`) and run `hwclock --systohc --utc`. |
 | Game: "This game requires iommu.passthrough=0 and intel_iommu=on at boot" | The running boot lacks `intel_iommu=on`, even on AMD. Update to tools 0.7 or newer, run `cachyos-eac sync`, and reboot into the EAC entry. `grep intel_iommu=on /proc/cmdline` must match. |
+| Fortnite closes or freezes when leaving a Battle Royale match for the lobby (Creative is fine) | `vm.max_map_count` is at the kernel default of 65530. With `PROTON_LOG=1`, `~/steam-0.log` ends with `create_view: Assertion '!((UINT_PTR)base & host_page_mask)' failed`. Raise the limit as in [D1](#d1-install-the-launcher-and-the-game). The freeze is systemd-coredump saving the crash dump. |
 | `status`: `intel_iommu=on missing from the command line` | The EAC entry was set up with tools 0.6 or older. Run `cachyos-eac sync` with the ESP mounted, then reboot into the entry. |
 | eclean-kernel: `No vmlinuz found … Aborting` | Its layout detection switched to BLS because of `<ESP>/loader/entries/`. Use `eclean-kernel -L std`; see [Cleaning old kernels with eclean-kernel](#cleaning-old-kernels-with-eclean-kernel). |
 | `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
