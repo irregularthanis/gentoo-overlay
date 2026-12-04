@@ -35,6 +35,18 @@ for cp in "$@"; do
 	echo "::endgroup::"
 done
 
+# mirror.cachyos.org answers 200 with an HTML page for files it doesn't
+# have. Never let such a page into a Manifest: every package is zstd data.
+bad=0
+for f in /distfiles/*.tar.zst; do
+	[[ -f $f ]] || continue
+	if [[ $(head -c4 "$f" | od -An -tx1 | tr -d ' \n') != 28b52ffd ]]; then
+		echo "::error::$(basename "$f") is not a package ($(stat -c %s "$f") bytes; the mirror probably doesn't have it)"
+		bad=1
+	fi
+done
+[[ $bad -eq 0 ]] || exit 1
+
 echo "::group::Metadata cache"
 egencache --update --repo irregularthanis --jobs "$(nproc)"
 echo "::endgroup::"
