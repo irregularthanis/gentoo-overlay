@@ -15,6 +15,7 @@ Usage: scripts/bump.py [--dry-run] [--prune]
 import io
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 import urllib.error
@@ -47,14 +48,27 @@ NVIDIA_VARIANTS = {
     "linux-cachyos-eac-nvidia-580xx": ("NV_580_VER", "nvidia-580xx-utils"),
 }
 
+class MirrorError(Exception):
+    """The mirror gave an answer that says nothing about whether a file exists."""
+
+# True if the file is on the mirror, False only if the mirror says it is gone
+# (404/410). Anything else (403, 5xx, timeouts) raises MirrorError, so that a
+# mirror problem never prunes ebuilds or skips a release silently.
 def mirror_has(url):
     req = urllib.request.Request(url, method="HEAD",
                                  headers={"User-Agent": "irregularthanis-overlay-bump"})
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status == 200
-    except urllib.error.HTTPError:
-        return False
+            # mirror.cachyos.org answers 200 with an HTML page for files it
+            # doesn't have; real packages are application/octet-stream.
+            ctype = r.headers.get("Content-Type", "")
+            return r.status == 200 and not ctype.startswith("text/html")
+    except urllib.error.HTTPError as e:
+        if e.code in (404, 410):
+            return False
+        raise MirrorError(f"{url}: HTTP {e.code}") from e
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise MirrorError(f"{url}: {e}") from e
 
 # Upstream file URL(s) for an existing ebuild version, from the reverse mapping
 def upstream_urls(cp, pv):
@@ -74,16 +88,27 @@ def upstream_urls(cp, pv):
             urls.append(f"{MIRROR}/x86_64_v3/cachyos-v3/{n}-{ver}-{arch}.pkg.tar.zst")
     return urls
 
-def prune(cp, current_pv, dry):
+def prune(cp, keep, dry):
     pn = cp.split("/")[1]
     for eb in sorted((ROOT / cp).glob(f"{pn}-*.ebuild")):
         pv = eb.stem[len(pn) + 1:]
-        if pv == current_pv:
+        if pv in keep:
             continue
         if not all(mirror_has(u) for u in upstream_urls(cp, pv)):
             print(f"{cp}: {pv} no longer on the mirror, removing")
             if not dry:
                 eb.unlink()
+
+# Repository databases are zstd-compressed tarballs. Python 3.14's tarfile
+# reads zstd; older versions go through the zstd command.
+def open_db(data):
+    try:
+        return tarfile.open(fileobj=io.BytesIO(data))
+    except tarfile.ReadError:
+        if not data.startswith(b"\x28\xb5\x2f\xfd"):
+            raise
+        raw = subprocess.run(["zstd", "-dcq"], input=data, capture_output=True, check=True).stdout
+        return tarfile.open(fileobj=io.BytesIO(raw))
 
 def repo_versions(repo):
     name = repo.rsplit("/", 1)[1]
@@ -93,7 +118,7 @@ def repo_versions(repo):
         data = r.read()
     out = {}
     DEPENDS.setdefault(repo, {})
-    with tarfile.open(fileobj=io.BytesIO(data)) as t:
+    with open_db(data) as t:
         for m in t.getmembers():
             if not m.name.endswith("/desc"):
                 continue
@@ -137,6 +162,36 @@ VERSIONS = {}
 def vkey(pv):
     return [int(x) if x.isdigit() else x for x in re.split(r"[._p]+", pv)]
 
+def ebuild_versions(cp):
+    pn = cp.split("/")[1]
+    pvs = [p.stem[len(pn) + 1:] for p in (ROOT / cp).glob(f"{pn}-*.ebuild")]
+    return sorted(pvs, key=vkey)
+
+# Add the ebuild for upstream version `upstream` if it is new and complete on
+# the mirror. Returns the newest version the overlay has afterwards.
+def bump_one(cp, name, repo, upstream, pv, dry):
+    pn = cp.split("/")[1]
+    target = ROOT / cp / f"{pn}-{pv}.ebuild"
+    existing = ebuild_versions(cp)
+    if target.exists():
+        print(f"{cp}: {pv} up to date")
+        if cp.startswith("x11-drivers/"):
+            update_nvidia_versions(target, repo, upstream, dry=True)
+        return pv
+    # A release only counts once every file the ebuild needs is on the
+    # mirror: the x86-64-v3 repository or the NVIDIA 580xx package can lag.
+    missing = [u for u in upstream_urls(cp, pv) if not mirror_has(u)]
+    if missing:
+        print(f"{cp}: {pv} not complete on the mirror yet, skipping: {' '.join(missing)}")
+        return existing[-1]
+    src = ROOT / cp / f"{pn}-{existing[-1]}.ebuild"
+    print(f"{cp}: new version {upstream} -> {pv} (from {src.name})")
+    if not dry:
+        shutil.copy(src, target)
+    if cp.startswith("x11-drivers/"):
+        update_nvidia_versions(target if not dry else src, repo, upstream, dry)
+    return pv
+
 def main():
     dry = "--dry-run" in sys.argv
     do_prune = "--prune" in sys.argv
@@ -149,22 +204,15 @@ def main():
             print(f"{cp}: {name} not found in {repo}", file=sys.stderr)
             continue
         pv = mapper(upstream)
-        pkgdir = ROOT / cp
-        pn = cp.split("/")[1]
-        target = pkgdir / f"{pn}-{pv}.ebuild"
+        newest = bump_one(cp, name, repo, upstream, pv, dry)
+        # Pruning comes after the bump, and never removes the version just
+        # added or the newest one the overlay has, so a package always keeps
+        # at least one ebuild.
         if do_prune:
-            prune(cp, pv, dry)
-        if target.exists():
-            print(f"{cp}: {pv} up to date")
-            if cp.startswith("x11-drivers/"):
-                update_nvidia_versions(target, repo, upstream, dry=True)
-            continue
-        existing = sorted(pkgdir.glob(f"{pn}-*.ebuild"), key=lambda p: vkey(p.stem[len(pn) + 1:]))
-        print(f"{cp}: new version {upstream} -> {pv} (from {existing[-1].name})")
-        if not dry:
-            shutil.copy(existing[-1], target)
-        if cp.startswith("x11-drivers/"):
-            update_nvidia_versions(target if not dry else existing[-1], repo, upstream, dry)
+            prune(cp, {pv, newest}, dry)
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except MirrorError as e:
+        sys.exit(f"bump.py: mirror error, nothing changed reliably: {e}")

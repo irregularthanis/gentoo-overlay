@@ -1,0 +1,301 @@
+"""Offline tests for scripts/bump.py. Run: python3 -m unittest discover -s scripts/tests"""
+import importlib.util
+import io
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import urllib.error
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent.parent
+spec = importlib.util.spec_from_file_location("bump", ROOT / "scripts" / "bump.py")
+bump = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bump)
+
+KERNEL = "sys-kernel/cachyos-eac-kernel-bin"
+SDBOOT = "sys-boot/systemd-boot-cachyos-signed-bin"
+KEY = "app-crypt/cachyos-eac-signing-key"
+NVIDIA = "x11-drivers/cachyos-eac-nvidia-bin"
+
+
+def repo_db(packages):
+    """A pacman repository database: {name: (version, [depends])}."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for name, (ver, deps) in packages.items():
+            text = f"%NAME%\n{name}\n\n%VERSION%\n{ver}\n\n"
+            if deps:
+                text += "%DEPENDS%\n" + "\n".join(deps) + "\n\n"
+            data = text.encode()
+            info = tarfile.TarInfo(f"{name}-{ver}/desc")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+class FakeResponse(io.BytesIO):
+    status = 200
+
+    def __init__(self, data=b"", content_type="application/octet-stream"):
+        super().__init__(data)
+        self.headers = {"Content-Type": content_type}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def http_error(url, code):
+    return urllib.error.HTTPError(url, code, "x", {}, None)
+
+
+class Mirror:
+    """Fakes urlopen: serves one repo DB and answers HEAD from a set of URLs."""
+
+    def __init__(self, packages, present=(), errors=None):
+        self.db = repo_db(packages)
+        self.present = set(present)
+        self.errors = errors or {}
+
+    def __call__(self, req, timeout=None):
+        url = req.full_url
+        if url in self.errors:
+            raise http_error(url, self.errors[url])
+        if url.endswith(".db"):
+            return FakeResponse(self.db)
+        if url in self.present:
+            return FakeResponse(b"")
+        raise http_error(url, 404)
+
+
+class VersionMapping(unittest.TestCase):
+    def test_kernel_pv(self):
+        self.assertEqual(bump.kernel_pv("7.3.7-2"), "7.3.7_p2")
+        self.assertEqual(bump.kernel_pv("7.10.1-12"), "7.10.1_p12")
+
+    def test_sdboot_pv(self):
+        self.assertEqual(bump.sdboot_pv("262.2_1-1"), "262.2.1_p1")
+
+    def test_upstream_urls_reverse_the_mapping(self):
+        k = bump.upstream_urls(KERNEL, "7.3.7_p3")
+        self.assertEqual(k, [
+            f"{bump.MIRROR}/x86_64/cachyos/linux-cachyos-eac-7.3.7-3-x86_64.pkg.tar.zst",
+            f"{bump.MIRROR}/x86_64_v3/cachyos-v3/linux-cachyos-eac-7.3.7-3-x86_64.pkg.tar.zst",
+        ])
+        self.assertEqual(bump.upstream_urls(SDBOOT, "262.2.1_p1"), [
+            f"{bump.MIRROR}/x86_64/cachyos/systemd-boot-cachyos-signed-262.2_1-1-x86_64.pkg.tar.zst"])
+        self.assertEqual(bump.upstream_urls(KEY, "1_p2"), [
+            f"{bump.MIRROR}/x86_64/cachyos/cachyos-eac-signing-key-1-2-any.pkg.tar.zst"])
+        n = bump.upstream_urls(NVIDIA, "7.3.7_p3")
+        self.assertEqual(len(n), 4)
+        for variant in ("nvidia-open", "nvidia-580xx"):
+            self.assertTrue(any(f"linux-cachyos-eac-{variant}-7.3.7-3-" in u and "/cachyos-v3/" in u for u in n))
+            self.assertTrue(any(f"linux-cachyos-eac-{variant}-7.3.7-3-" in u and "/x86_64/cachyos/" in u for u in n))
+
+    def test_vkey_orders_numerically(self):
+        pvs = ["7.3.10_p1", "7.3.7_p10", "7.3.7_p2", "7.4.0_p1"]
+        self.assertEqual(sorted(pvs, key=bump.vkey), ["7.3.7_p2", "7.3.7_p10", "7.3.10_p1", "7.4.0_p1"])
+
+
+class RepoParsing(unittest.TestCase):
+    def test_versions_and_depends(self):
+        mirror = Mirror({
+            "linux-cachyos-eac": ("7.3.7-3", ["coreutils", "kmod"]),
+            "systemd-boot-cachyos-signed": ("1:262.2_1-1", []),   # epoch is dropped
+        })
+        with mock.patch.object(bump.urllib.request, "urlopen", mirror):
+            v = bump.repo_versions("x86_64/cachyos")
+        self.assertEqual(v["linux-cachyos-eac"], "7.3.7-3")
+        self.assertEqual(v["systemd-boot-cachyos-signed"], "262.2_1-1")
+        self.assertEqual(bump.DEPENDS["x86_64/cachyos"]["linux-cachyos-eac"], ["coreutils", "kmod"])
+
+
+@unittest.skipUnless(shutil.which("zstd"), "zstd not installed")
+class ZstdDatabase(unittest.TestCase):
+    def test_zstd_compressed_db(self):
+        # Real CachyOS databases are zstd tarballs; build one with the zstd tool
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as t:
+            data = b"%NAME%\nlinux-cachyos-eac\n\n%VERSION%\n7.3.7-3\n"
+            info = tarfile.TarInfo("linux-cachyos-eac-7.3.7-3/desc")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        zst = subprocess.run(["zstd", "-q", "-c"], input=raw.getvalue(), capture_output=True, check=True).stdout
+        with mock.patch.object(bump.tarfile, "open", self.no_zstd_open):
+            with mock.patch.object(bump.urllib.request, "urlopen", lambda r, timeout=None: FakeResponse(zst)):
+                self.assertEqual(bump.repo_versions("x86_64/cachyos")["linux-cachyos-eac"], "7.3.7-3")
+
+    # Behave like Python < 3.14: no zstd support in tarfile
+    real_open = staticmethod(tarfile.open)
+
+    def no_zstd_open(self, *a, fileobj=None, **kw):
+        head = fileobj.read(4); fileobj.seek(0)
+        if head == b"\x28\xb5\x2f\xfd":
+            raise tarfile.ReadError("zstd not supported")
+        return self.real_open(*a, fileobj=fileobj, **kw)
+
+
+class MirrorHas(unittest.TestCase):
+    URL = "https://mirror.example/x.pkg.tar.zst"
+
+    def check(self, code):
+        def fail(req, timeout=None):
+            raise http_error(self.URL, code)
+        with mock.patch.object(bump.urllib.request, "urlopen", fail):
+            return bump.mirror_has(self.URL)
+
+    def test_present(self):
+        with mock.patch.object(bump.urllib.request, "urlopen", lambda r, timeout=None: FakeResponse(b"")):
+            self.assertTrue(bump.mirror_has(self.URL))
+
+    def test_html_page_means_gone(self):
+        # mirror.cachyos.org answers 200 with an HTML page for missing files
+        page = lambda r, timeout=None: FakeResponse(b"", content_type="text/html")
+        with mock.patch.object(bump.urllib.request, "urlopen", page):
+            self.assertFalse(bump.mirror_has(self.URL))
+
+    def test_404_and_410_mean_gone(self):
+        self.assertFalse(self.check(404))
+        self.assertFalse(self.check(410))
+
+    def test_other_errors_raise(self):
+        for code in (403, 500, 502, 503):
+            with self.assertRaises(bump.MirrorError, msg=code):
+                self.check(code)
+
+    def test_network_errors_raise(self):
+        def fail(req, timeout=None):
+            raise urllib.error.URLError("no route")
+        with mock.patch.object(bump.urllib.request, "urlopen", fail):
+            with self.assertRaises(bump.MirrorError):
+                bump.mirror_has(self.URL)
+
+
+class Overlay(unittest.TestCase):
+    """Runs main() against a temporary copy of the overlay."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        for cp in bump.PACKAGES:
+            shutil.copytree(ROOT / cp, self.tmp / cp)
+        self.addCleanup(shutil.rmtree, self.tmp)
+        bump.DEPENDS.clear()
+        bump.VERSIONS.clear()
+
+    def ebuilds(self, cp):
+        pn = cp.split("/")[1]
+        return sorted(p.name for p in (self.tmp / cp).glob(f"{pn}-*.ebuild"))
+
+    def current(self, cp):
+        """The newest version this overlay has, as upstream spells it."""
+        pn = cp.split("/")[1]
+        pv = max((p.stem[len(pn) + 1:] for p in (ROOT / cp).glob(f"{pn}-*.ebuild")), key=bump.vkey)
+        return pv
+
+    def upstream_of(self, cp, pv):
+        base, rel = pv.rsplit("_p", 1)
+        if cp == SDBOOT:
+            a, b, c = base.split(".")
+            return f"{a}.{b}_{c}-{rel}"
+        return f"{base}-{rel}"
+
+    def run_main(self, mirror, *args):
+        with mock.patch.object(bump, "ROOT", self.tmp), \
+             mock.patch.object(bump.urllib.request, "urlopen", mirror), \
+             mock.patch.object(bump.sys, "argv", ["bump.py", *args]), \
+             mock.patch("builtins.print"):
+            bump.main()
+
+    def packages(self, kernel_ver, nvidia_ver=None, open_utils="620.85.02", legacy_utils="580.196.07"):
+        nvidia_ver = nvidia_ver or kernel_ver
+        return {
+            "linux-cachyos-eac": (kernel_ver, []),
+            "systemd-boot-cachyos-signed": (self.upstream_of(SDBOOT, self.current(SDBOOT)), []),
+            "cachyos-eac-signing-key": (self.upstream_of(KEY, self.current(KEY)), []),
+            "linux-cachyos-eac-nvidia-open": (nvidia_ver, [f"nvidia-utils={open_utils}"]),
+            "linux-cachyos-eac-nvidia-580xx": (nvidia_ver, [f"nvidia-580xx-utils={legacy_utils}"]),
+        }
+
+    def all_urls(self, kernel_pv):
+        urls = set()
+        for cp in bump.PACKAGES:
+            pv = kernel_pv if cp in (KERNEL, NVIDIA) else self.current(cp)
+            urls.update(bump.upstream_urls(cp, pv))
+        return urls
+
+    def next_kernel(self):
+        pv = self.current(KERNEL)
+        base, rel = pv.rsplit("_p", 1)
+        return f"{base}_p{int(rel) + 1}", f"{base}-{int(rel) + 1}"
+
+    def test_up_to_date_changes_nothing(self):
+        before = {cp: self.ebuilds(cp) for cp in bump.PACKAGES}
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        self.run_main(mirror, "--prune")
+        self.assertEqual({cp: self.ebuilds(cp) for cp in bump.PACKAGES}, before)
+
+    def test_new_release_copies_newest_ebuild_and_keeps_old(self):
+        new_pv, new_ver = self.next_kernel()
+        old = self.ebuilds(KERNEL)
+        mirror = Mirror(self.packages(new_ver, open_utils="621.1.1", legacy_utils="580.200.1"),
+                        present=self.all_urls(new_pv) | self.all_urls(self.current(KERNEL)))
+        self.run_main(mirror)
+        new = f"cachyos-eac-kernel-bin-{new_pv}.ebuild"
+        self.assertEqual(self.ebuilds(KERNEL), sorted(old + [new]))
+        src = (self.tmp / KERNEL / old[-1]).read_text()
+        self.assertEqual((self.tmp / KERNEL / new).read_text(), src)
+        nv = (self.tmp / NVIDIA / f"cachyos-eac-nvidia-bin-{new_pv}.ebuild").read_text()
+        self.assertIn('NV_OPEN_VER="621.1.1"', nv)
+        self.assertIn('NV_580_VER="580.200.1"', nv)
+
+    def test_incomplete_upload_is_skipped(self):
+        new_pv, new_ver = self.next_kernel()
+        # The generic package is there, the x86-64-v3 one is not yet
+        present = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" not in u}
+        before = self.ebuilds(KERNEL)
+        self.run_main(Mirror(self.packages(new_ver), present=present))
+        self.assertEqual(self.ebuilds(KERNEL), before)
+
+    def test_prune_removes_only_versions_that_are_gone(self):
+        new_pv, new_ver = self.next_kernel()
+        old = self.ebuilds(KERNEL)
+        # Only the new release is on the mirror
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv)), "--prune")
+        self.assertEqual(self.ebuilds(KERNEL), [f"cachyos-eac-kernel-bin-{new_pv}.ebuild"])
+        self.assertNotEqual(old, self.ebuilds(KERNEL))
+
+    def test_prune_never_removes_the_last_ebuild(self):
+        new_pv, new_ver = self.next_kernel()
+        newest = self.ebuilds(KERNEL)[-1]
+        # The new release is only half uploaded and the old one is already gone
+        present = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" not in u}
+        self.run_main(Mirror(self.packages(new_ver), present=present), "--prune")
+        self.assertIn(newest, self.ebuilds(KERNEL))
+        self.assertNotIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+
+    def test_dry_run_changes_nothing(self):
+        new_pv, new_ver = self.next_kernel()
+        before = {cp: self.ebuilds(cp) for cp in bump.PACKAGES}
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv)), "--dry-run", "--prune")
+        self.assertEqual({cp: self.ebuilds(cp) for cp in bump.PACKAGES}, before)
+
+    def test_prune_keeps_everything_on_mirror_errors(self):
+        new_pv, new_ver = self.next_kernel()
+        before = {cp: self.ebuilds(cp) for cp in bump.PACKAGES}
+        old_url = bump.upstream_urls(KERNEL, self.current(KERNEL))[0]
+        mirror = Mirror(self.packages(new_ver), present=self.all_urls(new_pv), errors={old_url: 403})
+        with self.assertRaises(bump.MirrorError):
+            self.run_main(mirror, "--prune")
+        # The run aborts (so CI opens no pull request) and nothing was pruned
+        for eb in before[KERNEL]:
+            self.assertIn(eb, self.ebuilds(KERNEL))
+
+
+if __name__ == "__main__":
+    unittest.main()

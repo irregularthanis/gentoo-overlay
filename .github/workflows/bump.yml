@@ -1,0 +1,134 @@
+name: Bump CachyOS versions
+
+# Checks CachyOS's repositories once a day. When a release is complete on the
+# mirror, adds the ebuilds, regenerates the Manifests and metadata cache,
+# checks the new kernel and boot loader signatures, and opens (or updates) a
+# pull request. Nothing is merged automatically.
+
+on:
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
+    inputs:
+      verify:
+        description: >-
+          Also re-download every package file of every ebuild and check the
+          committed Manifests and all signatures (no pull request unless
+          there is also a new release)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Look for new versions
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbsigntool zstd
+
+      - name: Run bump.py
+        run: |
+          python3 scripts/bump.py --prune | tee "$RUNNER_TEMP/bump.log"
+
+      - name: Changed packages
+        id: changes
+        run: |
+          pkgs=$(git status --porcelain -- '*/*/*.ebuild' | awk '{print $2}' | cut -d/ -f1-2 | sort -u | tr '\n' ' ')
+          if [ "${{ inputs.verify }}" = "true" ]; then
+            all=$(python3 -c 'import importlib.util as u; s=u.spec_from_file_location("b","scripts/bump.py"); b=u.module_from_spec(s); s.loader.exec_module(b); print(" ".join(b.PACKAGES))')
+            pkgs="$pkgs $all"
+          fi
+          pkgs=$(echo $pkgs | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Packages to update: ${pkgs:-none}"
+
+      - name: Manifests and metadata cache (Gentoo container)
+        if: steps.changes.outputs.packages != ''
+        run: |
+          git clone --depth 1 https://github.com/gentoo-mirror/gentoo.git "$RUNNER_TEMP/gentoo"
+          mkdir -p "$RUNNER_TEMP/distfiles"
+          features=""
+          if [ "${{ inputs.verify }}" = "true" ]; then features="-assume-digests"; fi
+          docker run --rm \
+            -v "$PWD:/overlay" \
+            -v "$RUNNER_TEMP/gentoo:/var/db/repos/gentoo:ro" \
+            -v "$RUNNER_TEMP/distfiles:/distfiles" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            -e EXTRA_FEATURES="$features" \
+            docker.io/gentoo/stage3:latest \
+            bash /overlay/scripts/ci-manifest.sh ${{ steps.changes.outputs.packages }}
+
+      - name: Committed Manifests match the mirror
+        if: inputs.verify && steps.changes.outputs.changed != 'true'
+        run: git diff --exit-code -- '*/*/Manifest'
+
+      - name: Signatures of the downloaded kernels and boot loader
+        if: steps.changes.outputs.packages != ''
+        run: |
+          if ls "$RUNNER_TEMP"/distfiles/cachyos-eac-kernel-bin-* "$RUNNER_TEMP"/distfiles/systemd-boot-cachyos-signed-bin-* >/dev/null 2>&1; then
+            scripts/tests/verify_signatures.sh "$RUNNER_TEMP/distfiles"
+          else
+            echo "No kernel or systemd-boot package downloaded; nothing to check"
+          fi
+
+      - name: Script tests
+        if: steps.changes.outputs.changed == 'true'
+        run: python3 -m unittest discover -s scripts/tests
+
+      - name: pkgcheck
+        if: steps.changes.outputs.changed == 'true'
+        uses: pkgcore/pkgcheck-action@v1
+
+      - name: Pull request text
+        if: steps.changes.outputs.changed == 'true'
+        id: text
+        run: |
+          news=$(grep -E 'new version|no longer on the mirror' "$RUNNER_TEMP/bump.log" || true)
+          title=$(grep -oE 'new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | sort -uV | tail -n1)
+          {
+            echo "title=Bump to CachyOS ${title:-package updates}"
+            echo "body<<EOF"
+            echo "New CachyOS EAC packages are complete on the mirror."
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/bump.log"
+            echo '```'
+            echo
+            echo "Passed before this pull request was opened: Manifests generated from the downloaded files, kernel and systemd-boot signatures (CachyOS EAC CA only, CA fingerprint pinned), pkgcheck and the script tests."
+            echo
+            echo "Before merging: install it on a test machine and run \`cachyos-eac status\` in the EAC boot."
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        if: steps.changes.outputs.changed == 'true'
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: bump/cachyos
+          delete-branch: true
+          commit-message: ${{ steps.text.outputs.title }}
+          title: ${{ steps.text.outputs.title }}
+          body: ${{ steps.text.outputs.body }}
+

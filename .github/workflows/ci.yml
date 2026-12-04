@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Scripts and tool tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sbsigntool shellcheck zstd
+
+      - name: bump.py unit tests
+        run: python3 -m unittest discover -s scripts/tests -v
+
+      - name: shellcheck
+        run: shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/*.sh scripts/tests/*.sh
+
+      - name: cachyos-eac tests
+        run: scripts/tests/test_cachyos_eac.sh
+
+  pkgcheck:
+    name: pkgcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pkgcore/pkgcheck-action@v1
