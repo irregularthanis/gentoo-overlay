@@ -410,10 +410,37 @@ If the game shows **"This game requires iommu.passthrough=0 and intel_iommu=on a
 
 ## Updates
 
-- **The EAC kernel:** new CachyOS releases arrive through `emerge` as new slots. With the ESP mounted, the ebuild runs `cachyos-eac sync`, which copies the new kernel to the ESP and rebuilds its initramfs. Otherwise it prints a warning to run that later. It's never signed with your key. `emerge --depclean` removes old slots.
+- **The EAC kernel:** see [Updating the EAC kernel](#updating-the-eac-kernel) below.
 - **Your own kernels:** `make install` runs `installkernel`, which copies the kernel to `/boot`, regenerates `grub.cfg` and, through the B4 hook, signs it. Check with `sbctl list-files`. A kernel copied by hand needs `sbctl sign -s`.
 - **GRUB:** a `sys-boot/grub` update doesn't change the EFI image; only `grub-install` does. If you re-run it, use the B2 command, then `sbctl sign-all`.
 - **Firmware keys** don't need to change for any of these.
+
+### Updating the EAC kernel
+
+New CachyOS releases reach the overlay through a pull request a day or so after CachyOS publishes all their builds. Then, as root:
+
+```sh
+mount /dev/<esp> /boot                 # so the EAC entry can be updated
+emaint sync -r irregularthanis
+emerge -uDN @world
+cachyos-eac status                     # "The EAC entry boots <new version>"
+emerge --depclean                      # removes the previous EAC kernel
+```
+
+What happens:
+
+1. Each release is its own slot, so the new kernel installs next to the old one.
+2. The new kernel's ebuild runs `cachyos-eac sync <new version>`. That copies the new kernel to the ESP, rebuilds the initramfs and points the EAC entry at it. The old kernel stays installed, so you can switch back with `cachyos-eac sync <old version>`.
+3. `emerge --depclean` removes the old slot. Before it does, the ebuild warns if the EAC entry still boots that version, or if the ESP isn't mounted so it can't check.
+
+systemd-boot and the CA certificate have one slot each. They're simply replaced, and systemd-boot's ebuild updates its copy on the ESP (`cachyos-eac sync-loader`).
+
+**If the ESP wasn't mounted during the update,** the entry still boots the old kernel. Mount the ESP and run `cachyos-eac sync` **before** `emerge --depclean`. Otherwise depclean deletes the modules of the kernel the entry boots, and the EAC boot fails. `cachyos-eac status` reports this case as `The EAC entry boots <version>, which is no longer installed`. `cachyos-eac sync` fixes it as long as any EAC kernel is installed.
+
+**With an NVIDIA GPU,** a new kernel is only useful once its matching [`cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) is installed. That can lag behind: CachyOS may build against an `nvidia-drivers` version Gentoo doesn't have yet. Two things protect you:
+
+- **`USE=nvidia` on the kernel** (recommended for NVIDIA users) makes each kernel version require its NVIDIA modules. When they aren't available, `emerge` stops with an error naming the missing package instead of installing the kernel. To update everything else in the meantime, mask the new kernel version, e.g. `echo '>=sys-kernel/cachyos-eac-kernel-bin-7.3.8' >> /etc/portage/package.mask/cachyos-eac`, and remove the mask once the driver arrives.
+- **`cachyos-eac sync` refuses** to move the entry from a kernel with NVIDIA modules to one without, and keeps the current kernel. `cachyos-eac sync <version> --force` switches anyway.
 
 ### Cleaning old kernels with eclean-kernel
 
@@ -450,6 +477,10 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 | Game: "This game requires iommu.passthrough=0 and intel_iommu=on at boot" | The running boot lacks `intel_iommu=on`, even on AMD. Update to tools 0.7 or newer, run `cachyos-eac sync`, and reboot into the EAC entry. `grep intel_iommu=on /proc/cmdline` must match. |
 | Fortnite closes or freezes when leaving a Battle Royale match for the lobby (Creative is fine) | `vm.max_map_count` is at the kernel default of 65530. With `PROTON_LOG=1`, `~/steam-0.log` ends with `create_view: Assertion '!((UINT_PTR)base & host_page_mask)' failed`. Raise the limit as in [D1](#d1-install-the-launcher-and-the-game). The freeze is systemd-coredump saving the crash dump. |
 | `status`: `intel_iommu=on missing from the command line` | The EAC entry was set up with tools 0.6 or older. Run `cachyos-eac sync` with the ESP mounted, then reboot into the entry. |
+| `status`: `The EAC entry boots <version>, which is no longer installed` | The kernel the entry boots was removed, usually by `emerge --depclean` while the ESP wasn't mounted. Mount the ESP and run `cachyos-eac sync`. |
+| `status`: `A newer EAC kernel is installed (…)` | The ESP wasn't mounted during the update, or the NVIDIA guard kept the entry on the old kernel (the warning says which). Mount the ESP and run `cachyos-eac sync`, or install the matching `cachyos-eac-nvidia-bin` first. |
+| `cachyos-eac sync`: `the EAC entry boots …, which has NVIDIA modules, but … has none` | The new kernel's NVIDIA modules aren't installed. Install `x11-drivers/cachyos-eac-nvidia-bin` of the same version. If Gentoo lacks the `nvidia-drivers` version it needs, wait for it; `--force` switches without NVIDIA modules. |
+| `emerge`: no ebuilds to satisfy `~x11-drivers/cachyos-eac-nvidia-bin-<version>` or `~x11-drivers/nvidia-drivers-<version>` | `USE=nvidia` stopped a kernel update because its NVIDIA modules or driver aren't available yet. Mask the new kernel version until they are; see [Updating the EAC kernel](#updating-the-eac-kernel). |
 | eclean-kernel: `No vmlinuz found … Aborting` | Its layout detection switched to BLS because of `<ESP>/loader/entries/`. Use `eclean-kernel -L std`; see [Cleaning old kernels with eclean-kernel](#cleaning-old-kernels-with-eclean-kernel). |
 | `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
 
@@ -458,14 +489,16 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 - Installs to `/lib/modules/<version>-cachyos-eac/` (kernel image `vmlinuz` plus modules), byte-identical to CachyOS's package. `RESTRICT="strip binchecks"`, no recompression.
 - One slot per CachyOS release, so versions install side by side.
 - `USE=x86-64-v3` selects CachyOS's x86-64-v3 build (AVX2: Intel Haswell, AMD Zen and newer).
-- `pkg_postinst` runs `depmod`, then `cachyos-eac sync` if the EAC entry is set up and its ESP is mounted, or warns if the ESP isn't mounted.
+- `USE=nvidia` requires `x11-drivers/cachyos-eac-nvidia-bin` of the same version and build, so the kernel isn't installed before its NVIDIA modules are available. See [Updating the EAC kernel](#updating-the-eac-kernel).
+- `pkg_postinst` runs `depmod`, then `cachyos-eac sync` if the EAC entry is set up and its ESP is mounted, or warns if the ESP isn't mounted. With `USE=nvidia`, the NVIDIA package's `pkg_postinst` does the sync instead, once the modules are in place.
+- `pkg_prerm` warns when the version being removed is the one the EAC entry boots, or when the ESP isn't mounted and it can't check.
 - Versions follow CachyOS's mirror: `scripts/bump.py` adds new releases, and `--prune` drops ebuilds whose files CachyOS no longer serves.
 
 ### GPU support
 
 AMD and Intel GPUs work, because their drivers are part of the kernel.
 
-**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules (in Gentoo) and 620.85.02 for the open modules (not in Gentoo yet). Nobody has booted them on Gentoo yet, so read that package's README first.
+**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules (in Gentoo) and 620.85.02 for the open modules (not in Gentoo yet). Nobody has booted them on Gentoo yet, so read that package's README first. NVIDIA users should set `USE=nvidia` on this package; see [Updating the EAC kernel](#updating-the-eac-kernel).
 
 ## Further reading
 

@@ -96,9 +96,30 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         run: python3 -m unittest discover -s scripts/tests
 
-      - name: pkgcheck
+      - name: pkgcheck targets
+        if: steps.changes.outputs.changed == 'true'
+        id: targets
+        run: |
+          # Every package except the NVIDIA one, which gets its own run below
+          list=$(ls -d */*/ | sed 's#/$##' | grep -vE '^(scripts|metadata|profiles|\.github)/' | grep -vx 'x11-drivers/cachyos-eac-nvidia-bin' | tr '\n' ' ')
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+
+      - name: pkgcheck (all packages but NVIDIA)
         if: steps.changes.outputs.changed == 'true'
         uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: ${{ steps.targets.outputs.list }}
+
+      # cachyos-eac-nvidia-bin requires the exact nvidia-drivers versions
+      # CachyOS builds against. Gentoo may not have them yet (USE=kernel-open
+      # needs 620.85.02), and musl/x32 profiles have no nvidia-drivers at all.
+      # Those dependency results are expected and documented; every other
+      # check still applies.
+      - name: pkgcheck (NVIDIA, without dependency availability checks)
+        if: steps.changes.outputs.changed == 'true'
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: -k=-NonsolvableDepsInDev,-NonsolvableDepsInStable,-NonexistentDeps x11-drivers/cachyos-eac-nvidia-bin
 
       - name: Pull request text
         if: steps.changes.outputs.changed == 'true'

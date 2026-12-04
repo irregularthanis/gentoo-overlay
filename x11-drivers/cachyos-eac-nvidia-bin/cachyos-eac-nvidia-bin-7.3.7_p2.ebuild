@@ -35,7 +35,7 @@ S="${WORKDIR}"
 LICENSE="kernel-open? ( || ( MIT GPL-2 ) ) !kernel-open? ( NVIDIA-2025 )"
 SLOT="${PV}"
 # Beta: nobody has tested these modules on Gentoo yet
-KEYWORDS=""
+KEYWORDS="-* ~amd64"
 IUSE="kernel-open x86-64-v3"
 
 # The modules are signed with the build key of one specific CachyOS kernel

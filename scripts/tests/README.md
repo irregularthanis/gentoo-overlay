@@ -6,6 +6,7 @@
 - [test_cachyos_eac.sh](#test_cachyos_eacsh)
 - [verify_signatures.sh](#verify_signaturessh)
 - [Checks in the bump workflow](#checks-in-the-bump-workflow)
+- [pkgcheck and the NVIDIA package](#pkgcheck-and-the-nvidia-package)
 - [Adding tests](#adding-tests)
 
 The tests cover the two pieces of code in this overlay that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed. The ebuilds themselves are checked by pkgcheck.
@@ -17,7 +18,7 @@ The tests cover the two pieces of code in this overlay that can do damage if the
 | `test_bump.py` | ✅ | ✅ |
 | `test_cachyos_eac.sh` | ✅ | |
 | shellcheck (tool, scripts, tests) | ✅ | |
-| pkgcheck | ✅ | ✅ |
+| pkgcheck (dependency availability checks relaxed for the NVIDIA package only, see below) | ✅ | ✅ |
 | `verify_signatures.sh` on the downloaded packages | | ✅ |
 | Every downloaded file is a zstd package, not an HTML page | | ✅ |
 | Regenerated Manifests match the committed ones | | ✅ (verify mode only) |
@@ -53,10 +54,12 @@ The tests run `main()` against a temporary copy of the overlay's packages, so th
 
 ## test_cachyos_eac.sh
 
-Loads the tool's functions without running a command, then checks them. 25 checks:
+Loads the tool's functions without running a command, then checks them. 43 checks:
 
 - **Kernel command line** (`eac_cmdline`): keeps `root=` and the user's options; removes every option that conflicts with EAC (`lockdown`, `lsm`, `security`, `iommu*`, `module.sig_enforce`, `kexec_load_disabled`, `BOOT_IMAGE`, `initrd`); removes only exact option names; appends the EAC options; refuses a command line without `root=`.
 - **ESP directory** (`entry_dir`): the default `<machine-id>/linux-cachyos-eac`; accepts subdirectories with or without slashes; rejects `.`, `/`, `..`, and paths containing `..` or `.`.
+- **Loader entry and NVIDIA guard**, against a fake modules directory and ESP: `entry_kv` reads the entry's `version` line, and fails without an entry or version; `has_nvidia` finds `extramodules/nvidia.ko*`; `newest_kv` picks the newest installed EAC kernel. `nvidia_guard` refuses to move from a kernel with NVIDIA modules to one without. It allows NVIDIA → NVIDIA, a kernel without NVIDIA → anything, re-syncing the same kernel, and the first sync.
+- **`cachyos-eac sync` end to end**, against the fake ESP with root, the signature check and dracut stubbed: the NVIDIA refusal fails, leaves the entry unchanged and copies nothing; `--force` switches; without a version it picks the newest kernel; unknown options are rejected.
 - **Signature check** (`signed_by_ca`), the check `setup` and `sync` run before copying anything to the ESP:
 
 | File | CA | Expected |
@@ -90,6 +93,10 @@ Before it opens a pull request, the bump workflow:
 3. Runs `verify_signatures.sh`, `test_bump.py` and pkgcheck on the result.
 
 Started by hand with **verify**, it also re-downloads the files of every ebuild and fails if a Manifest no longer matches. This catches files CachyOS replaced or removed. On 2026-12-04, the first verify run found the generic 7.3.7-2 packages already gone from the mirror.
+
+## pkgcheck and the NVIDIA package
+
+Both workflows run pkgcheck twice. The first run covers every package except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks. The second covers that package with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet (`USE=kernel-open` needs 620.85.02), and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
 
 ## Adding tests
 

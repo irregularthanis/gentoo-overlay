@@ -15,6 +15,7 @@ CONF=/etc/cachyos-eac.conf
 CA=/usr/share/cachyos-eac/cachyos-eac-ca.crt
 SDBOOT=/usr/lib/cachyos-eac/systemd-bootx64.efi.signed
 LABEL="Easy Anti-Cheat (CachyOS kernel)"
+MODULES_DIR=/lib/modules
 EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
 EFI_DB=d719b2cb-3d3a-4596-a3bc-dad00e67656f
 # The commas are part of the lsm= value
@@ -44,8 +45,12 @@ usage() {
 
 	  setup         copy the signed systemd-boot, kernel and initramfs to the ESP,
 	                write the loader entry and create a firmware boot entry
-	  sync [KV]     rebuild the initramfs for the newest (or given) EAC kernel
-	                and update the copy on the ESP
+	  sync [KV] [--force]
+	                rebuild the initramfs for the newest (or given) EAC kernel
+	                and update the copy on the ESP. Refuses to move the entry
+	                from a kernel with NVIDIA modules to one without, unless
+	                --force is given
+	  entry-version print the kernel version the EAC entry boots
 	  sync-loader   update the signed systemd-boot on the ESP
 	  boot          boot the EAC entry once (sets BootNext) and reboot
 	  status        check this boot against the EAC Linux v2 requirements
@@ -77,8 +82,8 @@ machine_id() { [[ -s /etc/machine-id ]] || die "/etc/machine-id is missing"; cat
 
 newest_kv() {
 	local kv
-	kv=$(find /lib/modules -mindepth 1 -maxdepth 1 -name '*-cachyos-eac' -printf '%f\n' | sort -V | tail -n1)
-	[[ -n $kv && -f /lib/modules/$kv/vmlinuz ]] || die "no linux-cachyos-eac kernel installed"
+	kv=$(find "$MODULES_DIR" -mindepth 1 -maxdepth 1 -name '*-cachyos-eac' -printf '%f\n' | sort -V | tail -n1)
+	[[ -n $kv && -f $MODULES_DIR/$kv/vmlinuz ]] || die "no linux-cachyos-eac kernel installed"
 	echo "$kv"
 }
 
@@ -185,20 +190,51 @@ cmd_sync_loader() {
 	echo "Updated $dir/systemd-bootx64.efi"
 }
 
+# The kernel version the EAC loader entry boots, from its "version" line.
+# Prints nothing and fails if there is no entry.
+entry_kv() {
+	local esp=${1:-}
+	[[ -n $esp ]] || esp=$(find_esp)
+	sed -n 's/^version[[:space:]]\{1,\}//p' "$esp/loader/entries/cachyos-eac.conf" 2>/dev/null | head -n1 | grep .
+}
+
+has_nvidia() { compgen -G "$MODULES_DIR/$1/extramodules/nvidia.ko*" >/dev/null; }
+
+# nvidia_guard CURRENT NEW: fails if the entry would move from a kernel with
+# NVIDIA modules to one without (the matching cachyos-eac-nvidia-bin is not
+# installed yet, e.g. because Gentoo lacks the nvidia-drivers it needs).
+nvidia_guard() {
+	local cur=$1 new=$2
+	[[ -n $cur && $cur != "$new" ]] || return 0
+	has_nvidia "$cur" || return 0
+	has_nvidia "$new"
+}
+
 cmd_sync() {
 	need_root
-	local kv=${1:-} esp dir tmp
+	local kv="" force=0 a esp dir tmp cur
+	for a in "$@"; do
+		case $a in
+			--force) force=1 ;;
+			-*) die "sync: unknown option $a" ;;
+			*) kv=$a ;;
+		esac
+	done
 	[[ -n $kv ]] || kv=$(newest_kv)
-	[[ -f /lib/modules/$kv/vmlinuz ]] || die "kernel $kv is not installed"
-	check_cachyos_only "/lib/modules/$kv/vmlinuz"
+	[[ -f $MODULES_DIR/$kv/vmlinuz ]] || die "kernel $kv is not installed"
+	check_cachyos_only "$MODULES_DIR/$kv/vmlinuz"
 	esp=$(find_esp); dir=$(entry_dir "$esp")
+	cur=$(entry_kv "$esp" || true)
+	if [[ $force -eq 0 ]] && ! nvidia_guard "$cur" "$kv"; then
+		die "the EAC entry boots $cur, which has NVIDIA modules, but $kv has none. Install x11-drivers/cachyos-eac-nvidia-bin-${kv%%-cachyos-eac} for it first (the entry keeps $cur), or switch anyway with: cachyos-eac sync $kv --force"
+	fi
 
 	tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
 	echo "Building initramfs for $kv"
 	dracut --force --kver "$kv" "${DRACUT_ARGS[@]}" "$tmp/initramfs" >/dev/null
 
 	install -d "$dir"
-	install -m644 "/lib/modules/$kv/vmlinuz" "$dir/vmlinuz.new"
+	install -m644 "$MODULES_DIR/$kv/vmlinuz" "$dir/vmlinuz.new"
 	install -m644 "$tmp/initramfs" "$dir/initramfs.new"
 	mv -f "$dir/vmlinuz.new" "$dir/vmlinuz"
 	mv -f "$dir/initramfs.new" "$dir/initramfs"
@@ -333,6 +369,24 @@ cmd_status() {
 		fi
 	done
 
+	local ekv newest
+	ekv=$(entry_kv "$esp" || true)
+	if [[ -z $ekv ]]; then
+		fail "No EAC loader entry on $esp (cachyos-eac setup)"
+	elif [[ ! -f $MODULES_DIR/$ekv/vmlinuz ]]; then
+		fail "The EAC entry boots $ekv, which is no longer installed; run: cachyos-eac sync"
+	else
+		pass "The EAC entry boots $ekv"
+		newest=$(newest_kv 2>/dev/null || true)
+		if [[ -n $newest && $newest != "$ekv" ]]; then
+			if nvidia_guard "$ekv" "$newest"; then
+				warn "A newer EAC kernel is installed ($newest); switch with: cachyos-eac sync"
+			else
+				warn "A newer EAC kernel is installed ($newest), but without NVIDIA modules yet; the entry stays on $ekv"
+			fi
+		fi
+	fi
+
 	kv=$(uname -r)
 	if [[ $kv != *-cachyos-eac ]]; then
 		echo; echo "Not running the EAC kernel; boot it with: cachyos-eac boot"
@@ -387,7 +441,8 @@ summary() {
 
 case ${1:-} in
 	setup) cmd_setup ;;
-	sync) cmd_sync "${2:-}" ;;
+	sync) shift; cmd_sync "$@" ;;
+	entry-version) entry_kv ;;
 	sync-loader) cmd_sync_loader ;;
 	boot) cmd_boot ;;
 	status) cmd_status ;;

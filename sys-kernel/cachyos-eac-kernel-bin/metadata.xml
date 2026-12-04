@@ -9,6 +9,7 @@
 		<remote-id type="github">CachyOS/linux-cachyos</remote-id>
 	</upstream>
 	<use>
+		<flag name="nvidia">Require <pkg>x11-drivers/cachyos-eac-nvidia-bin</pkg> of the same version, so a new kernel is not installed before its NVIDIA modules are available</flag>
 		<flag name="x86-64-v3">Use the CachyOS build for x86-64-v3 CPUs (AVX2; Haswell, Zen and newer)</flag>
 	</use>
 </pkgmetadata>

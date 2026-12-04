@@ -21,7 +21,7 @@ S="${WORKDIR}"
 LICENSE="GPL-2"
 SLOT="${PV}"
 KEYWORDS="-* ~amd64"
-IUSE="x86-64-v3"
+IUSE="nvidia x86-64-v3"
 
 # The files carry CachyOS signatures; Portage must not touch them.
 RESTRICT="strip binchecks"
@@ -31,8 +31,13 @@ BDEPEND="$(unpacker_src_uri_depends)"
 
 RDEPEND="
 	sys-apps/kmod[zstd]
-	>=app-admin/cachyos-eac-tools-0.8
+	>=app-admin/cachyos-eac-tools-0.9
 "
+# With USE=nvidia, a kernel version is only installable together with its
+# NVIDIA modules. If they are missing (no ebuild yet, or Gentoo lacks the
+# nvidia-drivers version they need), emerge stops instead of moving the EAC
+# entry to a kernel the NVIDIA GPU can't use.
+PDEPEND="nvidia? ( ~x11-drivers/cachyos-eac-nvidia-bin-${PV}[x86-64-v3=] )"
 
 src_install() {
 	local mod="usr/lib/modules/${KV}"
@@ -46,6 +51,13 @@ src_install() {
 
 pkg_postinst() {
 	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
+
+	if use nvidia; then
+		# cachyos-eac-nvidia-bin-${PV} is installed next and switches the
+		# entry once its modules are in place
+		elog "The EAC boot entry switches to ${KV} when cachyos-eac-nvidia-bin-${PV} is installed."
+		return
+	fi
 
 	local rc=0
 	cachyos-eac is-set-up || rc=$?
@@ -62,6 +74,28 @@ pkg_postinst() {
 		*)
 			elog "Kernel ${KV} installed. To set up the EAC boot entry, follow:"
 			elog "  https://github.com/irregularthanis/gentoo-overlay/blob/main/sys-kernel/cachyos-eac-kernel-bin/README.md"
+			;;
+	esac
+}
+
+pkg_prerm() {
+	# Only when this version goes away, not when it is reinstalled
+	[[ -n ${REPLACED_BY_VERSION} ]] && return
+	command -v cachyos-eac >/dev/null || return
+
+	local rc=0
+	cachyos-eac is-set-up || rc=$?
+	case ${rc} in
+		0)
+			if [[ $(cachyos-eac entry-version 2>/dev/null) == "${KV}" ]]; then
+				ewarn "The EAC boot entry boots ${KV}, which is being removed. It won't"
+				ewarn "boot until it points to an installed kernel. Run: cachyos-eac sync"
+			fi
+			;;
+		2)
+			ewarn "The ESP is not mounted, so it can't be checked whether the EAC boot entry"
+			ewarn "boots ${KV}, which is being removed. If it does, the EAC boot breaks."
+			ewarn "Mount the ESP and run: cachyos-eac sync"
 			;;
 	esac
 }

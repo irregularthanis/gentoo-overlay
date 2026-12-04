@@ -20,9 +20,10 @@ Run as root.
 | Command | What it does |
 |---|---|
 | `cachyos-eac setup` | Copies the signed systemd-boot, the kernel and a dracut-built initramfs to the ESP. Writes the loader entry and creates a firmware boot entry at the end of `BootOrder`, so your normal boot stays the default and the entry shows up in firmware boot menus that only list `BootOrder` entries (e.g. ASUS). Safe to re-run. |
-| `cachyos-eac sync [version]` | Rebuilds the initramfs for the newest (or the given) EAC kernel and updates its copy on the ESP and the loader entry. The kernel ebuild runs this after an update. |
+| `cachyos-eac sync [version] [--force]` | Rebuilds the initramfs for the newest (or the given) EAC kernel and updates its copy on the ESP and the loader entry. The kernel ebuild runs this after an update. Refuses to move the entry from a kernel with NVIDIA modules to one without, and keeps the current kernel; `--force` switches anyway. |
 | `cachyos-eac sync-loader` | Updates the signed systemd-boot on the ESP. The systemd-boot ebuild runs this after an update. |
 | `cachyos-eac boot` | Sets `BootNext` to the EAC entry and reboots, for one boot. |
+| `cachyos-eac entry-version` | Prints the kernel version the EAC entry boots, from the loader entry. Exits 1 if there is none. Used by the kernel ebuild before removing a version. |
 | `cachyos-eac status` | Checks the current boot against EAC Linux v2's requirements. Exits 1 if any check fails. |
 | `cachyos-eac is-set-up` | Exits 0 if set up and the ESP is mounted, 2 if the firmware entry exists but the ESP isn't mounted, 1 if not set up. Used by the ebuilds. |
 | `cachyos-eac remove` | Deletes the files it created on the ESP (then their directories, if empty) and the firmware entry. |
@@ -31,7 +32,7 @@ Before copying anything, `setup`, `sync` and `sync-loader` check that the kernel
 
 ## Example output
 
-Output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU). The final summary lines of `status`, and the "from the normal boot" example, are written from the tool's messages rather than copied from a run.
+Output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU). The final summary lines of `status`, the "from the normal boot" example, the `The EAC entry boots` line (added in 0.9) and the NVIDIA refusal are written from the tool's messages rather than copied from a run.
 
 ### `cachyos-eac setup`
 
@@ -81,6 +82,7 @@ Run in the EAC boot, with Secure Boot on and the CA enrolled:
 [ OK ] CachyOS EAC CA is enrolled in db
 [ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
 [ OK ] /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] The EAC entry boots 7.3.7-2-cachyos-eac
 [ OK ] lockdown=integrity
 [ OK ] lsm=landlock,lockdown,yama,integrity,bpf
 [ OK ] iommu.passthrough=0
@@ -123,6 +125,7 @@ Outside the EAC entry, `status` checks only the firmware and the boot files, the
 [ OK ] CachyOS EAC CA is enrolled in db
 [ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
 [ OK ] /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] The EAC entry boots 7.3.7-2-cachyos-eac
 
 Not running the EAC kernel; boot it with: cachyos-eac boot
 
@@ -137,6 +140,10 @@ All checks passed
 | `cachyos-eac: must be run as root` | Use `sudo` or a root shell |
 | `[FAIL] intel_iommu=on missing from the command line` | The EAC entry predates tools 0.7: run `sync` and reboot into it |
 | `[FAIL] …: 2 signatures, EAC needs the CachyOS signature only` | Something re-signed an EAC file: run `sync` and `sync-loader` |
+| `[FAIL] The EAC entry boots <version>, which is no longer installed; run: cachyos-eac sync` | That kernel was removed (usually `emerge --depclean` while the ESP wasn't mounted). Run `sync` |
+| `[WARN] A newer EAC kernel is installed (<version>); switch with: cachyos-eac sync` | The ESP wasn't mounted during the update. Run `sync` |
+| `[WARN] A newer EAC kernel is installed (<version>), but without NVIDIA modules yet; the entry stays on <old>` | Install `x11-drivers/cachyos-eac-nvidia-bin` for the new version |
+| `cachyos-eac: the EAC entry boots <old>, which has NVIDIA modules, but <new> has none. …` | `sync` refused to switch. Install the matching `cachyos-eac-nvidia-bin`, or use `--force` |
 
 ## Settings
 
@@ -159,6 +166,7 @@ The EAC options always appended: `lockdown=integrity lsm=landlock,lockdown,yama,
 | TPM | `/sys/class/tpm/tpm0` is TPM 2.0 with an active SHA-256 PCR bank |
 | CA in db | the exact CachyOS EAC CA certificate is in the firmware's `db` variable |
 | Boot files | systemd-boot and the kernel on the ESP each carry **one** signature, and its certificate chains to the CachyOS EAC CA |
+| Loader entry | the kernel version the entry boots is still installed; a warning if a newer EAC kernel is installed (with a note when the NVIDIA guard holds it back) |
 | Command line | each EAC option is present with the right value (only checked in the EAC boot) |
 | Kernel | lockdown is `integrity`, `bpf` is an active LSM, `sig_enforce` is `Y`, `kexec_load_disabled` is 1, BTF exists |
 | IOMMU | every IOMMU group translates. AMD GPUs in identity mode are a warning: the kernel's default for GPUs with PASID |

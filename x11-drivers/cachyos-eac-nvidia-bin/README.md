@@ -33,17 +33,18 @@ The module build must also match the EAC kernel build. CachyOS's generic and x86
 Set up the EAC entry first ([guide](../../sys-kernel/cachyos-eac-kernel-bin/README.md), stage A), then, as root:
 
 ```sh
-# The package has no keywords while it is untested
-echo 'x11-drivers/cachyos-eac-nvidia-bin **' >> /etc/portage/package.accept_keywords/irregularthanis
-
 # Same x86-64-v3 setting as the kernel; add kernel-open for the open modules
 echo 'x11-drivers/cachyos-eac-nvidia-bin x86-64-v3' >> /etc/portage/package.use/cachyos-eac
+
+# Tie each EAC kernel version to its NVIDIA modules (see Updates)
+echo 'sys-kernel/cachyos-eac-kernel-bin nvidia' >> /etc/portage/package.use/cachyos-eac
 
 # Keep nvidia-drivers on the matching branch (580xx shown)
 echo '>=x11-drivers/nvidia-drivers-581' >> /etc/portage/package.mask/cachyos-eac-nvidia
 
 mount /dev/<esp> /boot                      # so the EAC entry gets updated
 emerge -av x11-drivers/cachyos-eac-nvidia-bin
+emerge -avuDN @world                        # applies USE=nvidia to the kernel
 ```
 
 After installation, the ebuild runs `depmod` and `cachyos-eac sync`, which rebuilds the EAC initramfs.
@@ -72,7 +73,19 @@ If the modules don't load, `dmesg | grep -iE 'nvidia|module verification|key'` s
 
 ## Updates
 
-Each EAC kernel release gets a matching ebuild of this package, with the same version and slot. When CachyOS moves the modules to a newer NVIDIA driver, the required `nvidia-drivers` version changes too. Portage then won't update until Gentoo has that exact version, which is better than installing a mismatched driver. `scripts/bump.py` updates the required versions from CachyOS's repository.
+Each EAC kernel release gets a matching ebuild of this package, with the same version and slot. When CachyOS moves the modules to a newer NVIDIA driver, the required `nvidia-drivers` version changes too. Portage then can't install the new version until Gentoo has that exact driver, which is better than installing a mismatched one. `scripts/bump.py` updates the required versions from CachyOS's repository.
+
+The kernel would still update on its own, and the EAC entry would move to a kernel without NVIDIA modules. Two things prevent that:
+
+- **`USE=nvidia` on `sys-kernel/cachyos-eac-kernel-bin`** (set in [Install](#install)): each kernel version requires this package at the same version. When it can't be installed, `emerge` stops with an error naming what's missing, and nothing changes. To update the rest of the system meanwhile, mask the new kernel version until the driver arrives:
+
+  ```sh
+  echo '>=sys-kernel/cachyos-eac-kernel-bin-<new version>' >> /etc/portage/package.mask/cachyos-eac
+  ```
+
+- **`cachyos-eac sync`** (tools 0.9 and newer) refuses to move the entry from a kernel with NVIDIA modules to one without. It keeps the current kernel and says which package to install. `cachyos-eac status` shows the same as a warning.
+
+The full update procedure is in the guide's [Updating the EAC kernel](../../sys-kernel/cachyos-eac-kernel-bin/README.md#updating-the-eac-kernel).
 
 ## What was verified
 
@@ -92,3 +105,4 @@ Not verified: booting on an NVIDIA GPU, display output, Vulkan, games, EAC.
 - **No DKMS or custom modules:** only these signed modules load in the EAC boot.
 - **Hybrid graphics** (laptops with Intel/AMD + NVIDIA) are untested and may need extra setup.
 - Pinning `nvidia-drivers` to the branch CachyOS uses affects your normal kernel too.
+- **Keywords:** the package is `~amd64` like the rest of the overlay, but still untested; see the warning at the top. Its dependency checks are relaxed in this overlay's CI, because Gentoo may not have the exact `nvidia-drivers` version yet.

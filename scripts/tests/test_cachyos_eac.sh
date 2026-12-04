@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# CMDLINE, KERNEL_DIR and CA are read by the tool's functions
-# shellcheck disable=SC2034
+# CMDLINE, KERNEL_DIR, CA and MODULES_DIR are read by the tool's functions,
+# and the stubs in sync_in_fake are called by them
+# shellcheck disable=SC2034,SC2329
 # Tests for app-admin/cachyos-eac-tools/files/cachyos-eac.
 #
 # Loads the tool's functions without running a command, then checks the
@@ -76,6 +77,62 @@ for d in . / .. ../x a/../b a/./b ./a; do
 	expect_rc "entry_dir: rejects KERNEL_DIR=$d" 1 entry_dir /efi
 done
 KERNEL_DIR=""
+
+# --- entry_kv, has_nvidia, nvidia_guard ----------------------------------
+
+FAKE=$WORK/fake
+mkdir -p "$FAKE/esp/loader/entries" "$FAKE/modules"
+MODULES_DIR=$FAKE/modules
+mkkernel() { # version [nvidia]
+	mkdir -p "$MODULES_DIR/$1"; : > "$MODULES_DIR/$1/vmlinuz"
+	if [[ ${2:-} == nvidia ]]; then mkdir -p "$MODULES_DIR/$1/extramodules"; : > "$MODULES_DIR/$1/extramodules/nvidia.ko.zst"; fi
+}
+mkkernel 7.3.7-2-cachyos-eac nvidia
+mkkernel 7.3.7-3-cachyos-eac
+mkkernel 7.3.8-1-cachyos-eac nvidia
+
+printf 'title   x\nversion 7.3.7-2-cachyos-eac\nlinux   /a/vmlinuz\n' > "$FAKE/esp/loader/entries/cachyos-eac.conf"
+expect_eq "entry_kv: reads the version line of the loader entry" "7.3.7-2-cachyos-eac" "$(entry_kv "$FAKE/esp")"
+printf 'title   x\nversion\t 7.3.7-3-cachyos-eac\n' > "$FAKE/esp/loader/entries/cachyos-eac.conf"
+expect_eq "entry_kv: accepts tabs and several spaces" "7.3.7-3-cachyos-eac" "$(entry_kv "$FAKE/esp")"
+printf 'title   x\n' > "$FAKE/esp/loader/entries/cachyos-eac.conf"
+expect_fail "entry_kv: fails without a version line" entry_kv "$FAKE/esp"
+rm "$FAKE/esp/loader/entries/cachyos-eac.conf"
+expect_fail "entry_kv: fails without a loader entry" entry_kv "$FAKE/esp"
+
+expect_rc "has_nvidia: kernel with extramodules/nvidia.ko.zst" 0 has_nvidia 7.3.7-2-cachyos-eac
+expect_fail "has_nvidia: kernel without NVIDIA modules" has_nvidia 7.3.7-3-cachyos-eac
+expect_eq "newest_kv: picks the newest installed EAC kernel" "7.3.8-1-cachyos-eac" "$(newest_kv)"
+
+expect_fail "nvidia_guard: refuses NVIDIA kernel -> kernel without NVIDIA" nvidia_guard 7.3.7-2-cachyos-eac 7.3.7-3-cachyos-eac
+expect_rc "nvidia_guard: allows NVIDIA kernel -> NVIDIA kernel" 0 nvidia_guard 7.3.7-2-cachyos-eac 7.3.8-1-cachyos-eac
+expect_rc "nvidia_guard: allows kernel without NVIDIA -> any kernel" 0 nvidia_guard 7.3.7-3-cachyos-eac 7.3.8-1-cachyos-eac
+expect_rc "nvidia_guard: allows re-syncing the same kernel" 0 nvidia_guard 7.3.7-2-cachyos-eac 7.3.7-2-cachyos-eac
+expect_rc "nvidia_guard: allows the first sync (no entry yet)" 0 nvidia_guard "" 7.3.7-3-cachyos-eac
+
+# cmd_sync against the fake ESP: root, the signature check and dracut stubbed
+sync_in_fake() ( # args for cmd_sync; prints the entry's version afterwards
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	find_esp() { echo "$FAKE/esp"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	dracut() { : > "${*: -1}"; }
+	CMDLINE="root=UUID=abc ro" KERNEL_DIR=""
+	cmd_sync "$@" >/dev/null 2>&1 || exit 1
+	entry_kv "$FAKE/esp"
+)
+printf 'title   x\nversion 7.3.7-2-cachyos-eac\n' > "$FAKE/esp/loader/entries/cachyos-eac.conf"
+expect_fail "sync: refuses to leave a kernel with NVIDIA modules for one without" sync_in_fake 7.3.7-3-cachyos-eac
+expect_eq "sync: the refused sync left the entry unchanged" "7.3.7-2-cachyos-eac" "$(entry_kv "$FAKE/esp")"
+if [[ -e $FAKE/esp/0123456789abcdef0123456789abcdef/linux-cachyos-eac/vmlinuz ]]; then
+	nok "sync: the refused sync copied nothing"
+else
+	ok "sync: the refused sync copied nothing"
+fi
+expect_eq "sync: --force switches anyway" "7.3.7-3-cachyos-eac" "$(sync_in_fake 7.3.7-3-cachyos-eac --force)"
+expect_eq "sync: without a version, picks the newest kernel" "7.3.8-1-cachyos-eac" "$(sync_in_fake)"
+expect_fail "sync: rejects unknown options" sync_in_fake --frce
+MODULES_DIR=/lib/modules
 
 # --- signed_by_ca --------------------------------------------------------
 
