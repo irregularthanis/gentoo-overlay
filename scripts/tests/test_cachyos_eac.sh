@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # CMDLINE, KERNEL_DIR, CA and MODULES_DIR are read by the tool's functions,
 # and the stubs in sync_in_fake are called by them
-# shellcheck disable=SC2034,SC2329
+# shellcheck disable=SC2034,SC2317,SC2329
 # Tests for app-admin/cachyos-eac-tools/files/cachyos-eac.
 #
 # Loads the tool's functions without running a command, then checks the
