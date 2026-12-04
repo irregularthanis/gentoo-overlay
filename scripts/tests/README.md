@@ -91,6 +91,7 @@ Before it opens a pull request, the bump workflow:
 1. Adds ebuilds only for releases whose files are all on the mirror.
 2. Generates the Manifests in a Gentoo container and refuses any downloaded file that isn't zstd data. The mirror answers 200 with an HTML page for files it doesn't have.
 3. Runs `verify_signatures.sh`, `test_bump.py` and pkgcheck on the result.
+4. After opening or updating the pull request, starts CI on it. GitHub doesn't start CI by itself for pull requests opened by a workflow, and the branch rules for main need CI's checks before merging.
 
 Started by hand with **verify**, it also re-downloads the files of every ebuild and fails if a Manifest no longer matches. This catches files CachyOS replaced or removed. On 2026-12-04, the first verify run found the generic 7.3.7-2 packages already gone from the mirror.
 
