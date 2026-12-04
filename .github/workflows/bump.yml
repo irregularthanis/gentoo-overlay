@@ -32,6 +32,8 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
+      # Starts CI on the pull request (see the last step)
+      actions: write
     outputs:
       changed: ${{ steps.changes.outputs.changed }}
     steps:
@@ -153,3 +155,12 @@ jobs:
           title: ${{ steps.text.outputs.title }}
           body: ${{ steps.text.outputs.body }}
 
+      # GitHub doesn't start workflows for pull requests opened with the
+      # workflow's own token, but it does allow starting one by hand. CI then
+      # reports its checks on the pull request's latest commit, which is what
+      # the branch rules for main look at.
+      - name: Run CI on the pull request
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --ref bump/cachyos -R "$GITHUB_REPOSITORY"
