@@ -14,17 +14,24 @@ location = /overlay
 EOF
 
 # Containers can't use Portage's sandboxes; nothing is built here
-# EXTRA_FEATURES=-assume-digests re-downloads every file to check old entries
-export FEATURES="-sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox ${EXTRA_FEATURES:-}"
+export FEATURES="-sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox"
 export DISTDIR=/distfiles
 
 for cp in "$@"; do
-	newest=$(find "/overlay/$cp" -maxdepth 1 -name '*.ebuild' | sort -V | tail -n1)
 	echo "::group::Manifest $cp"
-	# Downloads the files of new versions and records their hashes. Entries
-	# of versions already in the Manifest are kept without downloading them
-	# again (assume-digests), and entries of removed versions are dropped.
-	ebuild "$newest" manifest
+	if [[ ${VERIFY:-0} == 1 ]]; then
+		# Re-download the files of every version and hash them again, so the
+		# workflow can compare the result with the committed Manifest
+		for eb in "/overlay/$cp"/*.ebuild; do
+			ebuild --force "$eb" manifest
+		done
+	else
+		# Downloads the files of new versions and records their hashes.
+		# Entries of versions already in the Manifest are kept without
+		# downloading them again, and entries of removed versions are dropped.
+		newest=$(find "/overlay/$cp" -maxdepth 1 -name '*.ebuild' | sort -V | tail -n1)
+		ebuild "$newest" manifest
+	fi
 	echo "::endgroup::"
 done
 

@@ -68,14 +68,14 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/gentoo-mirror/gentoo.git "$RUNNER_TEMP/gentoo"
           mkdir -p "$RUNNER_TEMP/distfiles"
-          features=""
-          if [ "${{ inputs.verify }}" = "true" ]; then features="-assume-digests"; fi
+          verify=0
+          if [ "${{ inputs.verify }}" = "true" ]; then verify=1; fi
           docker run --rm \
             -v "$PWD:/overlay" \
             -v "$RUNNER_TEMP/gentoo:/var/db/repos/gentoo:ro" \
             -v "$RUNNER_TEMP/distfiles:/distfiles" \
             -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
-            -e EXTRA_FEATURES="$features" \
+            -e VERIFY="$verify" \
             docker.io/gentoo/stage3:latest \
             bash /overlay/scripts/ci-manifest.sh ${{ steps.changes.outputs.packages }}
 
