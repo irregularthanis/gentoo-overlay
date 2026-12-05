@@ -77,5 +77,13 @@ pkg_postinst() {
 }
 
 pkg_postrm() {
-	[[ -d ${EROOT}/lib/modules/${KV} ]] && depmod -a "${KV}"
+	# Gentoo profiles set UNINSTALL_IGNORE="/lib/modules/* /usr/lib/modules/*",
+	# so Portage never deletes the modules. Delete them here, unless this
+	# version was only reinstalled, so they stop loading once USE=nvidia is off.
+	[[ -n ${REPLACED_BY_VERSION} ]] && return
+	local dir=${EROOT}/lib/modules/${KV}
+	[[ -d ${dir} ]] || return
+	rm -f "${dir}"/extramodules/nvidia*.ko.zst || ewarn "Removing the NVIDIA modules from ${dir}/extramodules failed"
+	rmdir "${dir}/extramodules" 2>/dev/null
+	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
 }

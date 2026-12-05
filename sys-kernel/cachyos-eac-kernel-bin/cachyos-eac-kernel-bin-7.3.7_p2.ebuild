@@ -101,8 +101,16 @@ pkg_prerm() {
 }
 
 pkg_postrm() {
-	# Remove files depmod generated, unless this version is still installed
-	[[ -f ${EROOT}/lib/modules/${KV}/vmlinuz ]] && return
-	rm -f "${EROOT}"/lib/modules/"${KV}"/modules.{alias,alias.bin,builtin.alias.bin,builtin.bin,dep,dep.bin,devname,softdep,symbols,symbols.bin,weakdep}
-	rmdir "${EROOT}/lib/modules/${KV}" 2>/dev/null
+	# Gentoo profiles set UNINSTALL_IGNORE="/lib/modules/* /usr/lib/modules/*",
+	# so Portage never deletes the kernel's files. Delete them here, except
+	# when this version was only reinstalled or is the running kernel.
+	[[ -n ${REPLACED_BY_VERSION} ]] && return
+	local dir=${EROOT}/lib/modules/${KV}
+	[[ -d ${dir} ]] || return
+	if [[ -z ${ROOT} && $(uname -r) == "${KV}" ]]; then
+		ewarn "${KV} is the running kernel, so ${dir} was kept."
+		ewarn "After booting another kernel, remove it with: rm -r ${dir}"
+		return
+	fi
+	rm -rf "${dir}" || ewarn "Removing ${dir} failed; remove it by hand"
 }

@@ -63,16 +63,58 @@ jobs:
     # About 10 minutes, so only for pull requests and manual runs
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04
+    # The whole job runs in Gentoo's official stage3 image
+    container:
+      image: docker.io/gentoo/stage3:latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      T: scripts/tests/test_install.sh
     steps:
       - uses: actions/checkout@v7
 
       - name: Gentoo repository
-        run: git clone --depth 1 https://github.com/gentoo-mirror/gentoo.git "$RUNNER_TEMP/gentoo"
+        run: emerge-webrsync --quiet
 
-      - name: Install, check, remove, depclean, check for leftovers
-        run: |
-          docker run --rm \
-            -v "$PWD:/overlay:ro" \
-            -v "$RUNNER_TEMP/gentoo:/var/db/repos/gentoo:ro" \
-            docker.io/gentoo/stage3:latest \
-            bash /overlay/scripts/tests/test_install.sh
+      - name: Set up Portage, take the baseline
+        id: setup
+        run: bash "$T" setup
+
+      # The x86-64-v3 kernel build
+      - name: "[x86-64-v3] Install"
+        if: steps.setup.outputs.x86_64_v3 == 'true'
+        run: bash "$T" install x86-64-v3
+      - name: "[x86-64-v3] Check the installed packages"
+        if: "!cancelled() && steps.setup.outputs.x86_64_v3 == 'true'"
+        run: bash "$T" check-installed x86-64-v3
+      - name: "[x86-64-v3] Remove"
+        if: "!cancelled() && steps.setup.outputs.x86_64_v3 == 'true'"
+        run: bash "$T" remove
+      - name: "[x86-64-v3] Depclean"
+        if: "!cancelled() && steps.setup.outputs.x86_64_v3 == 'true'"
+        run: bash "$T" depclean
+      - name: "[x86-64-v3] Check for leftovers"
+        if: "!cancelled() && steps.setup.outputs.x86_64_v3 == 'true'"
+        run: bash "$T" check-removed
+
+      # The generic kernel build
+      - name: "[generic] Install"
+        if: "!cancelled() && steps.setup.outputs.generic == 'true'"
+        run: bash "$T" install generic
+      - name: "[generic] Check the installed packages"
+        if: "!cancelled() && steps.setup.outputs.generic == 'true'"
+        run: bash "$T" check-installed generic
+      - name: "[generic] Remove"
+        if: "!cancelled() && steps.setup.outputs.generic == 'true'"
+        run: bash "$T" remove
+      - name: "[generic] Depclean"
+        if: "!cancelled() && steps.setup.outputs.generic == 'true'"
+        run: bash "$T" depclean
+      - name: "[generic] Check for leftovers"
+        if: "!cancelled() && steps.setup.outputs.generic == 'true'"
+        run: bash "$T" check-removed
+
+      - name: USE=nvidia resolves (pretend only)
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" nvidia
