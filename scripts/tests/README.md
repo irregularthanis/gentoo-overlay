@@ -4,6 +4,7 @@
 - [Running them locally](#running-them-locally)
 - [test_bump.py](#test_bumppy)
 - [test_cachyos_eac.sh](#test_cachyos_eacsh)
+- [test_install.sh](#test_installsh)
 - [verify_signatures.sh](#verify_signaturessh)
 - [Checks in the bump workflow](#checks-in-the-bump-workflow)
 - [pkgcheck and the NVIDIA package](#pkgcheck-and-the-nvidia-package)
@@ -17,6 +18,7 @@ The tests cover the two pieces of code in this overlay that can do damage if the
 |---|---|---|
 | `test_bump.py` | ✅ | ✅ |
 | `test_cachyos_eac.sh` | ✅ | |
+| `test_install.sh` (install, check, remove, depclean, check for leftovers) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
 | shellcheck (tool, scripts, tests) | ✅ | |
 | pkgcheck (dependency availability checks relaxed for the NVIDIA package only, see below) | ✅ | ✅ |
 | `verify_signatures.sh` on the downloaded packages | | ✅ |
@@ -36,7 +38,8 @@ pkgcheck scan
 
 - `test_bump.py` needs only Python 3 and runs offline. The zstd test also uses the `zstd` command and is skipped without it.
 - `test_cachyos_eac.sh` needs `openssl`, `sbsigntools` (`sbsign`, `sbverify`, `sbattach`), `curl`, `tar` with zstd support and `python3`. It downloads CachyOS's signed systemd-boot and the CA package (about 200 KB). Without the signature tools, it skips the signature tests and says so.
-- Nothing needs root. Nothing touches `/boot`, the ESP, EFI variables or `/etc`.
+- `test_install.sh` needs root on a Gentoo system you can throw away; see below.
+- Nothing else needs root. Nothing touches `/boot`, the ESP, EFI variables or `/etc`.
 
 ## test_bump.py
 
@@ -76,6 +79,34 @@ Loads the tool's functions without running a command, then checks them. 43 check
 
 The test certificates are generated for each run and deleted afterwards.
 
+## test_install.sh
+
+Installs the packages on a real Gentoo system, checks them, removes them and checks that nothing is left. The CI job **Install and remove** runs it in Gentoo's official `gentoo/stage3` container image, one step per phase, on pull requests and manual runs. It takes about two minutes, because the dependencies come prebuilt from Gentoo's binary package server.
+
+For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS's mirror:
+
+| Step | What happens |
+|---|---|
+| Set up | Gentoo repository (`emerge-webrsync`), the overlay, `~amd64` for it, prebuilt dependencies. Records every path on the system, the world file, `/etc/fstab`, `/boot` and `/efi` |
+| Install | `emerge` the signing key, systemd-boot, `cachyos-eac-tools` and the kernel, as the guide does |
+| Check the installed packages | All four are installed. The tool runs, and reports "not set up" without an ESP. `/etc/cachyos-eac.conf` has only comments. The CA has the pinned fingerprint, and its DER and sbctl copies are the same certificate. systemd-boot and every kernel file are byte-identical to CachyOS's package. Both carry only the CachyOS EAC CA signature (the tool's own check). depmod ran, and kmod reads the zstd-compressed modules. The kernel's install step pointed to the guide. `/etc/fstab`, `/boot` and `/efi` are unchanged |
+| Remove | `emerge --unmerge` the four packages |
+| Depclean | `emerge --depclean`, which removes the dependencies they pulled in |
+| Check for leftovers | None of the packages is installed, `/lib/modules/<version>` is gone, no path was added or removed compared with the start, and the world file, `/etc/fstab`, `/boot` and `/efi` are as before |
+
+Two differences come from Gentoo's own packages and are allowed by name in the script: the `/etc/passwd-`-style backups written when a dependency adds the `tss` user, and the empty `/usr/src`, which stage3 has and a dependency's removal deletes.
+
+A last step checks `USE=nvidia` without installing drivers. For both the 580xx and the open modules, `emerge --pretend` must pull in the exact `nvidia-drivers` version and the NVIDIA modules package, with the kernel merged first. If Gentoo doesn't have that driver version, it must refuse instead, naming the version.
+
+The test found that Gentoo never deletes files under `/lib/modules` on removal, so the kernel was left on disk after depclean. The kernel and NVIDIA packages now delete their own files (see the [guide's package details](../../sys-kernel/cachyos-eac-kernel-bin/README.md#package-details)).
+
+To run it by hand, use a container you delete afterwards:
+
+```sh
+docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
+  bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_install.sh all'
+```
+
 ## verify_signatures.sh
 
 ```sh
@@ -97,7 +128,7 @@ Started by hand with **verify**, it also re-downloads the files of every ebuild 
 
 ## pkgcheck and the NVIDIA package
 
-Both workflows run pkgcheck twice. The first run covers every package except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks. The second covers that package with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet (`USE=kernel-open` needs 620.85.02), and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
+Both workflows run pkgcheck twice. The first run covers every package except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks. The second covers that package with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
 
 ## Adding tests
 

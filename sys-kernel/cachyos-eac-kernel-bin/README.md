@@ -431,7 +431,7 @@ What happens:
 
 1. Each release is its own slot, so the new kernel installs next to the old one.
 2. The new kernel's ebuild runs `cachyos-eac sync <new version>`. That copies the new kernel to the ESP, rebuilds the initramfs and points the EAC entry at it. The old kernel stays installed, so you can switch back with `cachyos-eac sync <old version>`.
-3. `emerge --depclean` removes the old slot. Before it does, the ebuild warns if the EAC entry still boots that version, or if the ESP isn't mounted so it can't check.
+3. `emerge --depclean` removes the old slot. Before it does, the ebuild warns if the EAC entry still boots that version, or if the ESP isn't mounted so it can't check. Afterwards it deletes `/lib/modules/<old version>`, which Portage itself never deletes (see [Package details](#package-details)). If you're running the EAC kernel being removed, its files stay and it prints the `rm -r` command to run after booting another kernel.
 
 systemd-boot and the CA certificate have one slot each. They're simply replaced, and systemd-boot's ebuild updates its copy on the ESP (`cachyos-eac sync-loader`).
 
@@ -492,13 +492,14 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 - `USE=nvidia` requires `x11-drivers/cachyos-eac-nvidia-bin` of the same version and build, so the kernel isn't installed before its NVIDIA modules are available. See [Updating the EAC kernel](#updating-the-eac-kernel).
 - `pkg_postinst` runs `depmod`, then `cachyos-eac sync` if the EAC entry is set up and its ESP is mounted, or warns if the ESP isn't mounted. With `USE=nvidia`, the NVIDIA package's `pkg_postinst` does the sync instead, once the modules are in place.
 - `pkg_prerm` warns when the version being removed is the one the EAC entry boots, or when the ESP isn't mounted and it can't check.
+- `pkg_postrm` deletes `/lib/modules/<version>-cachyos-eac`. Gentoo profiles set `UNINSTALL_IGNORE="/lib/modules/* /usr/lib/modules/*"`, so Portage never deletes files there, and Gentoo's own `gentoo-kernel-bin` leaves its modules behind. This package deletes them, because that directory holds only CachyOS's files and the NVIDIA modules that belong to the same version. It skips a reinstall of the same version and the running kernel; for the running kernel it prints the `rm -r` command to run later. It also removes `/lib/modules` if that's left empty.
 - Versions follow CachyOS's mirror: `scripts/bump.py` adds new releases, and `--prune` drops ebuilds whose files CachyOS no longer serves.
 
 ### GPU support
 
 AMD and Intel GPUs work, because their drivers are part of the kernel.
 
-**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules (in Gentoo) and 620.85.02 for the open modules (not in Gentoo yet). Nobody has booted them on Gentoo yet, so read that package's README first. NVIDIA users should set `USE=nvidia` on this package; see [Updating the EAC kernel](#updating-the-eac-kernel).
+**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules and 620.85.02 for the open modules (`~amd64` in Gentoo). Nobody has booted them on Gentoo yet, so read that package's README first. NVIDIA users should set `USE=nvidia` on this package; see [Updating the EAC kernel](#updating-the-eac-kernel).
 
 ## Further reading
 
