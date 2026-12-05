@@ -451,10 +451,11 @@ phase_esp_ebuilds() {
 	local log=$STATE/ebuilds.log rc out
 
 	# Reinstalling the kernel re-syncs the entry, and neither warns nor
-	# deletes the kernel's files
+	# deletes the kernel's files. The copies on the ESP are changed first, so
+	# check_entry passing shows the package's own postinst re-synced them
+	# (emerge --quiet-build hides that output).
 	echo x >> "$(esp_dir)/vmlinuz"
 	emerge --oneshot sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
-	t_check "kernel reinstall: postinst updated the entry" grep -qF "loader/entries/cachyos-eac.conf ($KV)" "$log"
 	check_entry "$KV"
 	t_check "kernel reinstall: no removal warning" bash -c "! grep -q 'which is being removed' '$log'"
 	t_check "kernel reinstall: /lib/modules/$KV is kept" test -f "/lib/modules/$KV/vmlinuz"
@@ -462,7 +463,6 @@ phase_esp_ebuilds() {
 	# Reinstalling systemd-boot updates its copy on the ESP
 	echo x >> "$SDBOOT_ESP"
 	emerge --oneshot sys-boot/systemd-boot-cachyos-signed-bin 2>&1 | tee "$log"
-	t_check "systemd-boot reinstall: postinst updated the ESP copy" grep -qF "Updated $ESP/EFI/cachyos-eac/systemd-bootx64.efi" "$log"
 	t_check "systemd-boot reinstall: the ESP copy is the signed one" cmp -s /usr/lib/cachyos-eac/systemd-bootx64.efi.signed "$SDBOOT_ESP"
 
 	# With the ESP not mounted, everything warns instead of failing
@@ -485,7 +485,6 @@ phase_esp_ebuilds() {
 
 	# Installing it again repairs the entry
 	emerge sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
-	t_check "kernel install: postinst updated the entry" grep -qF "loader/entries/cachyos-eac.conf ($KV)" "$log"
 	check_entry "$KV"
 	finish
 }
@@ -493,6 +492,7 @@ phase_esp_ebuilds() {
 phase_esp_remove() {
 	cachyos-eac remove
 	t_check "remove: the ESP is back to what it was before setup" cmp -s "$STATE/esp.before" <(esp_listing)
+	diff "$STATE/esp.before" <(esp_listing) || true
 	t_check "remove: the firmware entries are back to what they were" cmp -s "$STATE/efivars.before" "$FAKE_EFI"
 	local rc=0; cachyos-eac is-set-up || rc=$?
 	t_check "remove: is-set-up says not set up (1)" test "$rc" -eq 1

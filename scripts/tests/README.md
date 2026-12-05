@@ -57,7 +57,7 @@ The tests run `main()` against a temporary copy of the overlay's packages, so th
 
 ## test_cachyos_eac.sh
 
-Loads the tool's functions without running a command, then checks them. 43 checks:
+Loads the tool's functions without running a command, then checks them. 44 checks:
 
 - **Kernel command line** (`eac_cmdline`): keeps `root=` and the user's options; removes every option that conflicts with EAC (`lockdown`, `lsm`, `security`, `iommu*`, `module.sig_enforce`, `kexec_load_disabled`, `BOOT_IMAGE`, `initrd`); removes only exact option names; appends the EAC options; refuses a command line without `root=`.
 - **ESP directory** (`entry_dir`): the default `<machine-id>/linux-cachyos-eac`; accepts subdirectories with or without slashes; rejects `.`, `/`, `..`, and paths containing `..` or `.`.
