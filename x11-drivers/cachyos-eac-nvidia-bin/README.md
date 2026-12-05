@@ -20,7 +20,7 @@ NVIDIA kernel modules for the CachyOS EAC kernel, repackaged unmodified from Cac
 | Modules | NVIDIA open kernel modules | NVIDIA proprietary modules, 580 legacy branch |
 | GPUs | Turing (RTX 20, GTX 16) and newer | Maxwell, Pascal, Volta, and newer |
 | Required `nvidia-drivers` (exact) | 620.85.02 | 580.196.07 |
-| Installable today | ❌ Gentoo doesn't have 620.85.02 yet | ✅ |
+| Installable today | ✅ testing only: accept `~amd64` for that version (see Install) | ✅ |
 
 These are the versions for EAC kernel 7.3.7-2; each kernel release may change them.
 
@@ -34,6 +34,7 @@ Set up the EAC entry first ([guide](../../sys-kernel/cachyos-eac-kernel-bin/READ
 
 ```sh
 # Same x86-64-v3 setting as the kernel; add kernel-open for the open modules
+# (USE=kernel-open also needs: echo '=x11-drivers/nvidia-drivers-620.85.02 ~amd64' >> /etc/portage/package.accept_keywords/cachyos-eac)
 echo 'x11-drivers/cachyos-eac-nvidia-bin x86-64-v3' >> /etc/portage/package.use/cachyos-eac
 
 # Tie each EAC kernel version to its NVIDIA modules (see Updates)
@@ -100,7 +101,8 @@ Not verified: booting on an NVIDIA GPU, display output, Vulkan, games, EAC.
 
 ## Known limits
 
-- **`USE=kernel-open` can't be installed** until Gentoo packages `nvidia-drivers-620.85.02`.
+- **`USE=kernel-open` needs a testing driver:** Gentoo's `nvidia-drivers-620.85.02` is keyworded `~amd64` only. Accept it with `echo '=x11-drivers/nvidia-drivers-620.85.02 ~amd64' >> /etc/portage/package.accept_keywords/cachyos-eac`.
+- **Removal:** Gentoo never deletes files under `/lib/modules` when removing a package, so this package's removal step deletes its modules from `extramodules/` itself and reruns `depmod`. Once `USE=nvidia` is off and the package is removed, the modules can't load anymore.
 - **Firmware:** the open modules need the GSP firmware that `nvidia-drivers` installs for the same version.
 - **No DKMS or custom modules:** only these signed modules load in the EAC boot.
 - **Hybrid graphics** (laptops with Intel/AMD + NVIDIA) are untested and may need extra setup.
