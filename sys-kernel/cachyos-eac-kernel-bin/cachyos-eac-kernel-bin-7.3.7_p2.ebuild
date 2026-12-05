@@ -113,4 +113,6 @@ pkg_postrm() {
 		return
 	fi
 	rm -rf "${dir}" || ewarn "Removing ${dir} failed; remove it by hand"
+	# Created by this package on systems without other kernels
+	rmdir "${EROOT}/lib/modules" 2>/dev/null
 }
