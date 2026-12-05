@@ -96,7 +96,7 @@ For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS
 
 Two differences come from Gentoo's own packages and are allowed by name in the script: the `/etc/passwd-`-style backups written when a dependency adds the `tss` user, and the empty `/usr/src`, which stage3 has and a dependency's removal deletes.
 
-**The `cachyos-eac` commands** then run against a real FAT ESP. The job's container is privileged, so it can mount a disk image through a loop device. A stand-in for `efibootmgr` ([`fake-efibootmgr`](fake-efibootmgr)) keeps the firmware boot entries in a file, because a container has no EFI variables. A stand-in for `systemctl` records the reboot.
+**The `cachyos-eac` commands** run last, against a real FAT ESP. The job's container is privileged, so it can mount a disk image through a loop device. A stand-in for `efibootmgr` ([`fake-efibootmgr`](fake-efibootmgr)) keeps the firmware boot entries in a file, because a container has no EFI variables. A stand-in for `systemctl` records the reboot.
 
 | Step | What is checked |
 |---|---|
@@ -110,7 +110,7 @@ Two differences come from Gentoo's own packages and are allowed by name in the s
 
 This part found two bugs, fixed in `cachyos-eac` 0.10: `setup` exited with an error after finishing its work, and `remove` left an empty `loader/entries/`.
 
-A last step checks `USE=nvidia` without installing drivers. For both the 580xx and the open modules, `emerge --pretend` must pull in the exact `nvidia-drivers` version and the NVIDIA modules package, with the kernel merged first. If Gentoo doesn't have that driver version, it must refuse instead, naming the version.
+A separate step, before the ESP steps, checks `USE=nvidia` without installing drivers. For both the 580xx and the open modules, `emerge --pretend` must pull in the exact `nvidia-drivers` version and the NVIDIA modules package, with the kernel merged first. If Gentoo doesn't have that driver version, it must refuse instead, naming the version.
 
 The test found that Gentoo never deletes files under `/lib/modules` on removal, so the kernel was left on disk after depclean. The kernel and NVIDIA packages now delete their own files (see the [guide's package details](../../sys-kernel/cachyos-eac-kernel-bin/README.md#package-details)).
 
