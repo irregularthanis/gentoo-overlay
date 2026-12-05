@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Stand-in for efibootmgr in the install test (a container has no EFI
+# variables). Keeps the firmware's boot entries in a text file, in
+# efibootmgr's own output format, and supports the options cachyos-eac uses:
+#
+#   efibootmgr                                  list
+#   --create-only --disk D --part P --label L --loader X
+#                                               add an entry, BootOrder unchanged
+#   --bootorder LIST                            set BootOrder
+#   --bootnext NUM                              set BootNext
+#   --delete-bootnum --bootnum NUM              delete an entry, and drop it
+#                                               from BootOrder like efibootmgr
+#   --quiet                                     ignored
+#
+# Without the file, it fails like efibootmgr on a system without EFI variables.
+set -euo pipefail
+
+state=${FAKE_EFI:-/var/tmp/eac-install-test/efivars}
+if [[ ! -f $state ]]; then
+	echo "EFI variables are not supported on this system." >&2
+	exit 2
+fi
+
+create=0 delete=0 disk="" part="" label="" loader="" order="" next="" num=""
+while [[ $# -gt 0 ]]; do
+	case $1 in
+		--quiet|-q) ;;
+		--create-only|-C) create=1 ;;
+		--delete-bootnum|-B) delete=1 ;;
+		--disk|-d) disk=$2; shift ;;
+		--part|-p) part=$2; shift ;;
+		--label|-L) label=$2; shift ;;
+		--loader|-l) loader=$2; shift ;;
+		--bootorder|-o) order=$2; shift ;;
+		--bootnext|-n) next=$2; shift ;;
+		--bootnum|-b) num=$2; shift ;;
+		*) echo "fake efibootmgr: unsupported option $1" >&2; exit 1 ;;
+	esac
+	shift
+done
+
+set_line() { # set_line KEY VALUE: replace "KEY: VALUE" in place, or add it first
+	if grep -q "^$1:" "$state"; then
+		sed -i "s/^$1:.*/$1: $2/" "$state"
+	else
+		sed -i "1i $1: $2" "$state"
+	fi
+}
+
+if [[ $create -eq 1 ]]; then
+	[[ -n $disk && -n $part && -n $label && -n $loader ]] || { echo "fake efibootmgr: --create-only needs --disk, --part, --label and --loader" >&2; exit 1; }
+	n=0
+	while grep -q "^Boot$(printf '%04X' "$n")\*" "$state"; do n=$((n + 1)); done
+	printf 'Boot%04X* %s\tHD(%s,%s)/File(%s)\n' "$n" "$label" "$disk" "$part" "$loader" >> "$state"
+	exit 0
+fi
+if [[ $delete -eq 1 ]]; then
+	[[ -n $num ]] || { echo "fake efibootmgr: --delete-bootnum needs --bootnum" >&2; exit 1; }
+	num=${num^^}
+	grep -q "^Boot$num\*" "$state" || { echo "Could not delete boot variable: No such file or directory" >&2; exit 1; }
+	sed -i "/^Boot$num\*/d" "$state"
+	cur=$(sed -n 's/^BootOrder: //p' "$state")
+	new=$(tr ',' '\n' <<<"$cur" | grep -vx "$num" | paste -sd, -)
+	set_line BootOrder "$new"
+	exit 0
+fi
+if [[ -n $order ]]; then
+	set_line BootOrder "$order"
+	exit 0
+fi
+if [[ -n $next ]]; then
+	set_line BootNext "${next^^}"
+	exit 0
+fi
+cat "$state"

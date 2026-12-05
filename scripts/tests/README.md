@@ -57,7 +57,7 @@ The tests run `main()` against a temporary copy of the overlay's packages, so th
 
 ## test_cachyos_eac.sh
 
-Loads the tool's functions without running a command, then checks them. 43 checks:
+Loads the tool's functions without running a command, then checks them. 44 checks:
 
 - **Kernel command line** (`eac_cmdline`): keeps `root=` and the user's options; removes every option that conflicts with EAC (`lockdown`, `lsm`, `security`, `iommu*`, `module.sig_enforce`, `kexec_load_disabled`, `BOOT_IMAGE`, `initrd`); removes only exact option names; appends the EAC options; refuses a command line without `root=`.
 - **ESP directory** (`entry_dir`): the default `<machine-id>/linux-cachyos-eac`; accepts subdirectories with or without slashes; rejects `.`, `/`, `..`, and paths containing `..` or `.`.
@@ -96,7 +96,21 @@ For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS
 
 Two differences come from Gentoo's own packages and are allowed by name in the script: the `/etc/passwd-`-style backups written when a dependency adds the `tss` user, and the empty `/usr/src`, which stage3 has and a dependency's removal deletes.
 
-A last step checks `USE=nvidia` without installing drivers. For both the 580xx and the open modules, `emerge --pretend` must pull in the exact `nvidia-drivers` version and the NVIDIA modules package, with the kernel merged first. If Gentoo doesn't have that driver version, it must refuse instead, naming the version.
+**The `cachyos-eac` commands** run last, against a real FAT ESP. The job's container is privileged, so it can mount a disk image through a loop device. A stand-in for `efibootmgr` ([`fake-efibootmgr`](fake-efibootmgr)) keeps the firmware boot entries in a file, because a container has no EFI variables. A stand-in for `systemctl` records the reboot.
+
+| Step | What is checked |
+|---|---|
+| Prepare a FAT ESP at /efi | A 256 MiB GPT disk image with one FAT32 EFI system partition, mounted at `/efi`, with a GRUB file and a normal firmware boot entry already there |
+| Install | The four packages, as above |
+| `cachyos-eac setup`, `status` | Before setup, `is-set-up` says 1; after it, 0. The loader entry boots the installed kernel, points to the kernel and initramfs in `<machine-id>/linux-cachyos-eac`, keeps `root=`, drops `BOOT_IMAGE` and `initrd`, and has the EAC options. The kernel and systemd-boot on the ESP are identical to the installed ones. There is one firmware entry, for `\EFI\cachyos-eac\systemd-bootx64.efi` on the ESP partition, last in `BootOrder`, and the normal entry is kept. Running setup again adds no second entry. `status` passes the ESP checks (CachyOS signature only, the entry's kernel) and stops at "Not running the EAC kernel", with exit 1 because there is no Secure Boot |
+| `cachyos-eac boot`, `sync`, `sync-loader` | `boot` sets `BootNext` and reboots. `sync-loader` and `sync` replace changed copies on the ESP. `sync` refuses a kernel that isn't installed and leaves the entry alone. `sync-loader` refuses an unsigned systemd-boot and leaves the ESP alone |
+| Ebuild reinstall, unmounted ESP, kernel removal | Reinstalling the kernel re-syncs the entry without the removal warning and keeps its files. Reinstalling systemd-boot updates its ESP copy. With the ESP unmounted, `is-set-up` says 2, and both reinstalls warn instead of failing, writing nothing. Removing the kernel the entry boots warns first and deletes its files, and `status` then reports that the entry's kernel is no longer installed. Installing the kernel again repairs the entry |
+| `cachyos-eac remove` | The ESP's file list and the firmware entries are back to what they were before setup, and `is-set-up` says 1 |
+| Remove, Depclean, Check for leftovers | As above |
+
+This part found two bugs, fixed in `cachyos-eac` 0.10: `setup` exited with an error after finishing its work, and `remove` left an empty `loader/entries/`.
+
+A separate step, before the ESP steps, checks `USE=nvidia` without installing drivers. For both the 580xx and the open modules, `emerge --pretend` must pull in the exact `nvidia-drivers` version and the NVIDIA modules package, with the kernel merged first. If Gentoo doesn't have that driver version, it must refuse instead, naming the version.
 
 The test found that Gentoo never deletes files under `/lib/modules` on removal, so the kernel was left on disk after depclean. The kernel and NVIDIA packages now delete their own files (see the [guide's package details](../../sys-kernel/cachyos-eac-kernel-bin/README.md#package-details)).
 
