@@ -10,7 +10,8 @@
 #   depclean         emerge --depclean
 #   check-removed    check that the system is back to what it was before
 #
-# It also checks how emerge resolves USE=nvidia, without installing drivers.
+# It also checks how emerge resolves USE=nvidia, without installing drivers,
+# and runs every cachyos-eac command against a real FAT ESP (esp-* phases).
 #
 # Usage:
 #   test_install.sh setup                 Portage settings, baseline snapshot,
@@ -21,6 +22,13 @@
 #   test_install.sh depclean
 #   test_install.sh check-removed
 #   test_install.sh nvidia
+#   test_install.sh esp-prepare           the cachyos-eac commands against a
+#   test_install.sh install VARIANT         FAT image mounted at /efi and a
+#   test_install.sh esp-setup               stand-in efibootmgr (needs a
+#   test_install.sh esp-commands            privileged container for the
+#   test_install.sh esp-ebuilds             loop device)
+#   test_install.sh esp-remove
+#   test_install.sh remove; depclean; check-removed
 #   test_install.sh all                   everything above, in order
 #
 # OVERLAY is the overlay checkout (default: the repository this script is in).
@@ -125,6 +133,16 @@ phase_setup() {
 	EMERGE_WARNING_DELAY=0
 	EOF
 	echo "MAKEOPTS=\"-j$(nproc)\"" >> /etc/portage/make.conf
+
+	# Fixtures for the esp-* phases, part of the baseline so they don't count
+	# as leftovers: mkfs.vfat, a machine id, /efi, and stand-ins for
+	# efibootmgr and systemctl (a container has no EFI variables and no init)
+	emerge --noreplace sys-fs/dosfstools
+	[[ -s /etc/machine-id ]] || od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > /etc/machine-id
+	mkdir -p /efi /usr/local/sbin /usr/local/bin
+	install -m755 "$OVERLAY/scripts/tests/fake-efibootmgr" /usr/local/sbin/efibootmgr
+	printf '#!/bin/sh\necho "$*" >> %s/systemctl.log\n' "$STATE" > /usr/local/bin/systemctl
+	chmod 755 /usr/local/bin/systemctl
 
 	# Anything depclean would remove anyway isn't part of the baseline
 	emerge --depclean
@@ -292,6 +310,197 @@ phase_nvidia() {
 	finish
 }
 
+# --- The cachyos-eac commands on a real FAT ESP ----------------------------
+
+# The firmware's boot entries live in this file (scripts/tests/fake-efibootmgr)
+export FAKE_EFI=$STATE/efivars
+ESP=/efi
+LOADER_ENTRY=$ESP/loader/entries/cachyos-eac.conf
+SDBOOT_ESP=$ESP/EFI/cachyos-eac/systemd-bootx64.efi
+
+esp_dir() { echo "$ESP/$(cat /etc/machine-id)/linux-cachyos-eac"; }
+esp_listing() { (cd "$ESP" && find . -printf '%y %p\n' | LC_ALL=C sort); }
+fw_entry() { efibootmgr | grep -F 'Easy Anti-Cheat (CachyOS kernel)' | sed -n 's/^Boot\([0-9A-F]\{4\}\).*/\1/p'; }
+
+# A 256 MiB disk image with one EFI system partition, attached to a loop
+# device so that findmnt, lsblk and /sys/class/block look like a real disk
+phase_esp_prepare() {
+	local img=$STATE/esp.img loop part
+	truncate -s 256M "$img"
+	echo 'label: gpt
+type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B' | sfdisk --quiet "$img"
+	loop=$(losetup --find --show --partscan "$img")
+	part=${loop}p1
+	# Without udev, the partition's device node may be missing
+	if [[ ! -b $part ]]; then
+		local dev
+		dev=$(cat "/sys/class/block/${part##*/}/dev")
+		mknod "$part" b "${dev%%:*}" "${dev##*:}"
+	fi
+	mkfs.vfat -F 32 -n ESP "$part" >/dev/null
+	mount "$part" "$ESP"
+	mkdir -p "$ESP/EFI/BOOT" "$ESP/EFI/gentoo"
+	: > "$ESP/EFI/gentoo/grubx64.efi"
+	echo "$loop" > "$STATE/esp.loop"
+	esp_listing > "$STATE/esp.before"
+	# The normal boot entry that is already there
+	printf 'BootCurrent: 0000\nBootOrder: 0000\nBoot0000* Gentoo\tHD(1)/File(\\EFI\\gentoo\\grubx64.efi)\n' > "$FAKE_EFI"
+	cp "$FAKE_EFI" "$STATE/efivars.before"
+	findmnt "$ESP"
+	efibootmgr
+}
+
+check_entry() { # check_entry KV: the loader entry and ESP files for KV
+	local kv=$1 dir rel opts o
+	dir=$(esp_dir); rel=${dir#"$ESP"}
+	t_check "loader entry boots $kv" grep -qx "version $kv" "$LOADER_ENTRY"
+	t_check "loader entry points to $rel/vmlinuz and $rel/initramfs" \
+		bash -c "grep -qx 'linux   $rel/vmlinuz' '$LOADER_ENTRY' && grep -qx 'initrd  $rel/initramfs' '$LOADER_ENTRY'"
+	opts=$(sed -n 's/^options //p' "$LOADER_ENTRY")
+	t_check "loader entry keeps root=" grep -q '\broot=' <<<"$opts"
+	t_check "loader entry drops BOOT_IMAGE and initrd" bash -c "! grep -qE '(^| )(BOOT_IMAGE|initrd)=' <<<\"\$1\"" _ "$opts"
+	for o in lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 module.sig_enforce=1; do
+		t_check "loader entry has $o" grep -qw -- "$o" <<<"$opts"
+	done
+	t_check "kernel on the ESP is identical to /lib/modules/$kv/vmlinuz" cmp -s "/lib/modules/$kv/vmlinuz" "$dir/vmlinuz"
+	t_check "initramfs on the ESP is not empty" test -s "$dir/initramfs"
+	t_check "systemd-boot on the ESP is identical to the signed one" cmp -s /usr/lib/cachyos-eac/systemd-bootx64.efi.signed "$SDBOOT_ESP"
+	t_check "entry-version prints $kv" test "$(cachyos-eac entry-version)" = "$kv"
+}
+
+phase_esp_setup() {
+	local rc num out
+	rc=0; cachyos-eac is-set-up || rc=$?
+	t_check "is-set-up says not set up (1) before setup" test "$rc" -eq 1
+
+	cachyos-eac setup
+	check_entry "$KV"
+	num=$(fw_entry)
+	t_check "setup created one firmware boot entry" test "$(wc -w <<<"$num")" -eq 1
+	t_check "the firmware entry starts \\EFI\\cachyos-eac\\systemd-bootx64.efi on the ESP partition" \
+		grep -qF "Boot$num* Easy Anti-Cheat (CachyOS kernel)	HD($(cat "$STATE/esp.loop"),1)/File(\\EFI\\cachyos-eac\\systemd-bootx64.efi)" "$FAKE_EFI"
+	t_check "the firmware entry is last in BootOrder, after the normal entry" \
+		grep -qx "BootOrder: 0000,$num" "$FAKE_EFI"
+	t_check "the normal boot entry is kept" grep -q '^Boot0000\* Gentoo' "$FAKE_EFI"
+	rc=0; cachyos-eac is-set-up || rc=$?
+	t_check "is-set-up says set up (0)" test "$rc" -eq 0
+
+	cachyos-eac setup >/dev/null
+	t_check "running setup again creates no second firmware entry" test "$(fw_entry)" = "$num"
+	t_check "running setup again keeps BootOrder" grep -qx "BootOrder: 0000,$num" "$FAKE_EFI"
+
+	# status, as far as it goes without firmware: the ESP part must pass, and
+	# it must stop at "not running the EAC kernel"
+	rc=0; out=$(cachyos-eac status 2>&1) || rc=$?
+	echo "$out"
+	t_check "status: systemd-boot on the ESP has the CachyOS signature only" \
+		grep -qF "[ OK ] $SDBOOT_ESP: CachyOS signature only" <<<"$out"
+	t_check "status: the kernel on the ESP has the CachyOS signature only" \
+		grep -qF "[ OK ] $(esp_dir)/vmlinuz: CachyOS signature only" <<<"$out"
+	t_check "status: the EAC entry boots $KV" grep -qF "[ OK ] The EAC entry boots $KV" <<<"$out"
+	t_check "status: reports that the EAC kernel isn't running" grep -qF 'Not running the EAC kernel' <<<"$out"
+	t_check "status: fails without Secure Boot (exit 1)" test "$rc" -eq 1
+	finish
+}
+
+phase_esp_commands() {
+	local num rc out
+	num=$(fw_entry)
+
+	# boot: sets BootNext and reboots (systemctl is a stand-in)
+	: > "$STATE/systemctl.log"
+	cachyos-eac boot
+	t_check "boot sets BootNext to the EAC entry" grep -qx "BootNext: $num" "$FAKE_EFI"
+	t_check "boot reboots" grep -qx reboot "$STATE/systemctl.log"
+	sed -i '/^BootNext:/d' "$FAKE_EFI"
+
+	# sync-loader replaces a changed copy
+	echo x >> "$SDBOOT_ESP"
+	cachyos-eac sync-loader
+	t_check "sync-loader restores the signed systemd-boot" cmp -s /usr/lib/cachyos-eac/systemd-bootx64.efi.signed "$SDBOOT_ESP"
+
+	# sync without a version uses the newest installed kernel
+	echo x >> "$(esp_dir)/vmlinuz"
+	cachyos-eac sync
+	check_entry "$KV"
+
+	# sync refuses a kernel that isn't installed and changes nothing
+	cp "$LOADER_ENTRY" "$STATE/entry.saved"
+	rc=0; out=$(cachyos-eac sync 1.0.0-1-cachyos-eac 2>&1) || rc=$?
+	t_check "sync refuses a kernel that isn't installed" test "$rc" -ne 0
+	t_check "sync says why: $out" grep -q 'is not installed' <<<"$out"
+	t_check "the loader entry is unchanged" cmp -s "$STATE/entry.saved" "$LOADER_ENTRY"
+
+	# sync and sync-loader refuse files without the CachyOS signature
+	# cp -p keeps the mtime Portage recorded, so the file is still removed on unmerge
+	cp -p /usr/lib/cachyos-eac/systemd-bootx64.efi.signed "$STATE/sdboot.saved"
+	sbattach --remove /usr/lib/cachyos-eac/systemd-bootx64.efi.signed >/dev/null
+	cp "$SDBOOT_ESP" "$STATE/sdboot-esp.saved"
+	rc=0; out=$(cachyos-eac sync-loader 2>&1) || rc=$?
+	cp -p "$STATE/sdboot.saved" /usr/lib/cachyos-eac/systemd-bootx64.efi.signed
+	t_check "sync-loader refuses an unsigned systemd-boot" test "$rc" -ne 0
+	t_check "the systemd-boot on the ESP is unchanged" cmp -s "$STATE/sdboot-esp.saved" "$SDBOOT_ESP"
+	t_check "the installed systemd-boot is restored" \
+		cmp -s <(tar --zstd -xOf "$(distfile "systemd-boot-cachyos-signed-bin-$(newest_pv sys-boot/systemd-boot-cachyos-signed-bin).tar.zst")" usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed) \
+		/usr/lib/cachyos-eac/systemd-bootx64.efi.signed
+	finish
+}
+
+# What the ebuilds do on their own once the entry exists
+phase_esp_ebuilds() {
+	local log=$STATE/ebuilds.log rc out
+
+	# Reinstalling the kernel re-syncs the entry, and neither warns nor
+	# deletes the kernel's files
+	echo x >> "$(esp_dir)/vmlinuz"
+	emerge --oneshot sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
+	t_check "kernel reinstall: postinst updated the entry" grep -qF "loader/entries/cachyos-eac.conf ($KV)" "$log"
+	check_entry "$KV"
+	t_check "kernel reinstall: no removal warning" bash -c "! grep -q 'which is being removed' '$log'"
+	t_check "kernel reinstall: /lib/modules/$KV is kept" test -f "/lib/modules/$KV/vmlinuz"
+
+	# Reinstalling systemd-boot updates its copy on the ESP
+	echo x >> "$SDBOOT_ESP"
+	emerge --oneshot sys-boot/systemd-boot-cachyos-signed-bin 2>&1 | tee "$log"
+	t_check "systemd-boot reinstall: postinst updated the ESP copy" grep -qF "Updated $ESP/EFI/cachyos-eac/systemd-bootx64.efi" "$log"
+	t_check "systemd-boot reinstall: the ESP copy is the signed one" cmp -s /usr/lib/cachyos-eac/systemd-bootx64.efi.signed "$SDBOOT_ESP"
+
+	# With the ESP not mounted, everything warns instead of failing
+	umount "$ESP"
+	rc=0; cachyos-eac is-set-up || rc=$?
+	t_check "ESP not mounted: is-set-up says 2" test "$rc" -eq 2
+	emerge --oneshot sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
+	t_check "ESP not mounted: kernel reinstall warns that the entry wasn't updated" grep -q 'its ESP is not mounted' "$log"
+	emerge --oneshot sys-boot/systemd-boot-cachyos-signed-bin 2>&1 | tee "$log"
+	t_check "ESP not mounted: systemd-boot reinstall warns" grep -q 'systemd-boot on it was not updated' "$log"
+	t_check "ESP not mounted: nothing was written to the empty /efi" test -z "$(ls -A "$ESP")"
+	mount "$(cat "$STATE/esp.loop")p1" "$ESP"
+
+	# Removing the kernel the entry boots warns, and status then reports it
+	emerge --unmerge sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
+	t_check "kernel removal: prerm warns that the entry boots it" grep -q "The EAC boot entry boots $KV, which is being removed" "$log"
+	t_check "kernel removal: /lib/modules/$KV is deleted" test ! -e "/lib/modules/$KV"
+	rc=0; out=$(cachyos-eac status 2>&1) || rc=$?
+	t_check "status: the entry boots a kernel that is no longer installed" grep -qF "[FAIL] The EAC entry boots $KV, which is no longer installed" <<<"$out"
+
+	# Installing it again repairs the entry
+	emerge sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
+	t_check "kernel install: postinst updated the entry" grep -qF "loader/entries/cachyos-eac.conf ($KV)" "$log"
+	check_entry "$KV"
+	finish
+}
+
+phase_esp_remove() {
+	cachyos-eac remove
+	t_check "remove: the ESP is back to what it was before setup" cmp -s "$STATE/esp.before" <(esp_listing)
+	t_check "remove: the firmware entries are back to what they were" cmp -s "$STATE/efivars.before" "$FAKE_EFI"
+	local rc=0; cachyos-eac is-set-up || rc=$?
+	t_check "remove: is-set-up says not set up (1)" test "$rc" -eq 1
+	umount "$ESP"
+	losetup --detach "$(cat "$STATE/esp.loop")"
+	finish
+}
+
 phase_all() {
 	phase_setup
 	local variant
@@ -305,6 +514,19 @@ phase_all() {
 		( phase_check_removed ) || failures=$((failures + 1))
 	done
 	( phase_nvidia ) || failures=$((failures + 1))
+
+	echo "=== cachyos-eac commands"
+	variant=x86-64-v3
+	on_mirror "$variant" || variant=generic
+	phase_esp_prepare
+	phase_install "$variant"
+	( phase_esp_setup ) || failures=$((failures + 1))
+	( phase_esp_commands ) || failures=$((failures + 1))
+	( phase_esp_ebuilds ) || failures=$((failures + 1))
+	( phase_esp_remove ) || failures=$((failures + 1))
+	phase_remove
+	phase_depclean
+	( phase_check_removed ) || failures=$((failures + 1))
 	finish
 }
 
@@ -316,6 +538,11 @@ case ${1:-} in
 	depclean) phase_depclean ;;
 	check-removed) phase_check_removed ;;
 	nvidia) phase_nvidia ;;
+	esp-prepare) phase_esp_prepare ;;
+	esp-setup) phase_esp_setup ;;
+	esp-commands) phase_esp_commands ;;
+	esp-ebuilds) phase_esp_ebuilds ;;
+	esp-remove) phase_esp_remove ;;
 	all) phase_all ;;
 	*) sed -n '2,/^set -e/p' "$0" | sed '$d'; exit 2 ;;
 esac
