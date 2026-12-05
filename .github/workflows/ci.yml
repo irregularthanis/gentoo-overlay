@@ -57,3 +57,22 @@ jobs:
         uses: pkgcore/pkgcheck-action@v1
         with:
           args: -k=-NonsolvableDepsInDev,-NonsolvableDepsInStable,-NonexistentDeps x11-drivers/cachyos-eac-nvidia-bin
+
+  install:
+    name: Install and remove
+    # About 10 minutes, so only for pull requests and manual runs
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Gentoo repository
+        run: git clone --depth 1 https://github.com/gentoo-mirror/gentoo.git "$RUNNER_TEMP/gentoo"
+
+      - name: Install, check, remove, depclean, check for leftovers
+        run: |
+          docker run --rm \
+            -v "$PWD:/overlay:ro" \
+            -v "$RUNNER_TEMP/gentoo:/var/db/repos/gentoo:ro" \
+            docker.io/gentoo/stage3:latest \
+            bash /overlay/scripts/tests/test_install.sh
