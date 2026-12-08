@@ -229,7 +229,10 @@ cmd_sync() {
 		die "the EAC entry boots $cur, which has NVIDIA modules, but $kv has none. Install x11-drivers/cachyos-eac-nvidia-bin-${kv%%-cachyos-eac} for it first (the entry keeps $cur), or switch anyway with: cachyos-eac sync $kv --force"
 	fi
 
-	tmp=$(mktemp -d); trap 'rm -rf "$tmp"' RETURN
+	# A RETURN trap stays set after the function returns, and would then run
+	# again when the caller (cmd_setup) returns, with $tmp out of scope. Clear
+	# it after its first run.
+	tmp=$(mktemp -d); trap 'rm -rf "$tmp"; trap - RETURN' RETURN
 	echo "Building initramfs for $kv"
 	dracut --force --kver "$kv" "${DRACUT_ARGS[@]}" "$tmp/initramfs" >/dev/null
 
@@ -305,6 +308,9 @@ cmd_remove() {
 	rm -f "$dir/vmlinuz" "$dir/initramfs" "$esp/EFI/cachyos-eac/systemd-bootx64.efi" \
 		"$esp/loader/entries/cachyos-eac.conf"
 	rmdir "$dir" "$esp/EFI/cachyos-eac" 2>/dev/null || true
+	# setup created loader/entries if it wasn't there; its presence changes how
+	# tools such as eclean-kernel read the ESP
+	rmdir "$esp/loader/entries" 2>/dev/null && rmdir "$esp/loader" 2>/dev/null || true
 	[[ -z $KERNEL_DIR ]] && rmdir "$esp/$(machine_id)" 2>/dev/null || true
 	num=$(firmware_entry)
 	[[ -n $num ]] && efibootmgr --quiet --delete-bootnum --bootnum "$num"

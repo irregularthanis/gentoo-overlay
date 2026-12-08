@@ -32,7 +32,7 @@ echo '*/*::irregularthanis ~amd64' > /etc/portage/package.accept_keywords/irregu
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](sys-boot/systemd-boot-cachyos-signed-bin/README.md) | 262.2.1_p1 | systemd-boot signed by CachyOS, for the EAC boot entry |
 | [`app-crypt/cachyos-eac-signing-key`](app-crypt/cachyos-eac-signing-key/README.md) | 1_p2 | CachyOS EAC CA certificate |
 | [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.7_p2 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
-| [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.9 | `cachyos-eac`: sets up and checks the EAC boot entry |
+| [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.10 | `cachyos-eac`: sets up and checks the EAC boot entry |
 
 ## Guides
 
