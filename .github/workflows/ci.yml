@@ -66,6 +66,8 @@ jobs:
     # The whole job runs in Gentoo's official stage3 image
     container:
       image: docker.io/gentoo/stage3:latest
+      # For the loop device behind the test ESP
+      options: --privileged
     defaults:
       run:
         shell: bash
@@ -118,3 +120,37 @@ jobs:
       - name: USE=nvidia resolves (pretend only)
         if: "!cancelled() && steps.setup.outcome == 'success'"
         run: bash "$T" nvidia
+
+      # The cachyos-eac commands against a FAT ESP image, with the first
+      # kernel build still on the mirror
+      - name: "[ESP] Prepare a FAT ESP at /efi"
+        id: esp
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: |
+          bash "$T" esp-prepare
+          if [ "${{ steps.setup.outputs.x86_64_v3 }}" = true ]; then v=x86-64-v3; else v=generic; fi
+          echo "variant=$v" >> "$GITHUB_OUTPUT"
+      - name: "[ESP] Install"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" install "${{ steps.esp.outputs.variant }}"
+      - name: "[ESP] cachyos-eac setup, status"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" esp-setup
+      - name: "[ESP] cachyos-eac boot, sync, sync-loader"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" esp-commands
+      - name: "[ESP] Ebuild reinstall, unmounted ESP, kernel removal"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" esp-ebuilds
+      - name: "[ESP] cachyos-eac remove"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" esp-remove
+      - name: "[ESP] Remove"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" remove
+      - name: "[ESP] Depclean"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" depclean
+      - name: "[ESP] Check for leftovers"
+        if: "!cancelled() && steps.esp.outcome == 'success'"
+        run: bash "$T" check-removed

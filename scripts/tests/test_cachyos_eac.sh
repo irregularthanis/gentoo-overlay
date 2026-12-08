@@ -132,6 +132,19 @@ fi
 expect_eq "sync: --force switches anyway" "7.3.7-3-cachyos-eac" "$(sync_in_fake 7.3.7-3-cachyos-eac --force)"
 expect_eq "sync: without a version, picks the newest kernel" "7.3.8-1-cachyos-eac" "$(sync_in_fake)"
 expect_fail "sync: rejects unknown options" sync_in_fake --frce
+# setup calls sync from inside a function. sync's cleanup must not run again
+# when that caller returns (0.9 failed there with "tmp: unbound variable").
+sync_from_caller() ( # like setup: cmd_sync inside another function
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	find_esp() { echo "$FAKE/esp"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	dracut() { : > "${*: -1}"; }
+	CMDLINE="root=UUID=abc ro" KERNEL_DIR=""
+	caller() { cmd_sync "$@" >/dev/null; echo "after sync"; }
+	caller "$@" 2>&1
+)
+expect_eq "sync: a caller of sync returns cleanly (as setup does)" "after sync" "$(sync_from_caller 7.3.8-1-cachyos-eac)"
 MODULES_DIR=/lib/modules
 
 # --- signed_by_ca --------------------------------------------------------
