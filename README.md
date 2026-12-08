@@ -5,6 +5,7 @@ irregularthanis's personal Gentoo overlay. Each package has its own README in it
 ## Contents
 
 - [Enabling the overlay](#enabling-the-overlay)
+- [Updating only this overlay's packages](#updating-only-this-overlays-packages)
 - [Packages](#packages)
 - [Guides](#guides)
 - [Maintenance](#maintenance)
@@ -27,6 +28,22 @@ All packages are keyworded `~amd64`. To accept them from this overlay only:
 ```sh
 echo '*/*::irregularthanis ~amd64' > /etc/portage/package.accept_keywords/irregularthanis
 ```
+
+## Updating only this overlay's packages
+
+`emerge -uDN @world` updates them along with everything else. To update just the packages installed from this overlay, as root:
+
+```sh
+mount /dev/<esp> /boot      # if your ESP isn't mounted, so the EAC entry can be updated
+emaint sync -r irregularthanis
+emerge -uav --oneshot $(qlist -IR | grep '::irregularthanis$')
+cachyos-eac status          # after a kernel update: "The EAC entry boots <new version>"
+emerge --depclean           # removes the previous EAC kernel
+```
+
+- `qlist -IR` (from `app-portage/portage-utils`) lists installed packages with their repository; the `::irregularthanis` suffix keeps emerge on this overlay's versions.
+- `--oneshot` leaves your world file as it is.
+- More on kernel updates, including what to do when `USE=nvidia` holds one back: [Updating the EAC kernel](sys-kernel/cachyos-eac-kernel-bin/README.md#updating-the-eac-kernel).
 
 ## Packages
 
