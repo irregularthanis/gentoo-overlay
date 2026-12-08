@@ -13,10 +13,14 @@ irregularthanis's personal Gentoo overlay. Each package has its own README in it
 
 ## Enabling the overlay
 
+The overlay is in Gentoo's [overlay list](https://repos.gentoo.org/), so `eselect repository` knows it by name:
+
 ```sh
-eselect repository add irregularthanis git https://github.com/irregularthanis/gentoo-overlay.git
+eselect repository enable irregularthanis
 emaint sync -r irregularthanis
 ```
+
+If you added it earlier with `eselect repository add` and the GitHub URL, nothing needs to change: `eselect repository list` shows it as enabled (`*`), the same as `enable` would.
 
 All packages are keyworded `~amd64`. To accept them from this overlay only:
 
