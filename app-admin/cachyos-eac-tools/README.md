@@ -11,6 +11,7 @@ It never changes firmware keys, never mounts filesystems and never edits `/etc/f
 - [Settings](#settings)
 - [What status checks](#what-status-checks)
 - [Files it writes](#files-it-writes)
+- [Changes](#changes)
 - [Dependencies](#dependencies)
 
 ## Commands
@@ -26,7 +27,7 @@ Run as root.
 | `cachyos-eac entry-version` | Prints the kernel version the EAC entry boots, from the loader entry. Exits 1 if there is none. Used by the kernel ebuild before removing a version. |
 | `cachyos-eac status` | Checks the current boot against EAC Linux v2's requirements. Exits 1 if any check fails. |
 | `cachyos-eac is-set-up` | Exits 0 if set up and the ESP is mounted, 2 if the firmware entry exists but the ESP isn't mounted, 1 if not set up. Used by the ebuilds. |
-| `cachyos-eac remove` | Deletes the files it created on the ESP (then their directories, if empty) and the firmware entry. |
+| `cachyos-eac remove` | Deletes the files it created on the ESP, then their directories if empty, including `loader/entries/` and `loader/` (since 0.10), and the firmware entry. |
 
 Before copying anything, `setup`, `sync` and `sync-loader` check that the kernel and systemd-boot carry exactly one signature, made by the CachyOS EAC CA.
 
@@ -182,6 +183,11 @@ On the ESP:
 - `loader/entries/cachyos-eac.conf`
 
 In firmware NVRAM: a boot entry labelled "Easy Anti-Cheat (CachyOS kernel)", appended to `BootOrder`, plus `BootNext` for `boot`.
+
+## Changes
+
+- **0.10:** `setup` exited with `tmp: unbound variable` and status 1 after finishing its work; it now exits 0. `remove` also deletes `loader/entries/` and `loader/` when they're empty. Both were found by the [install test](../../scripts/tests/README.md#test_installsh).
+- **0.9:** `sync` refuses to move from a kernel with NVIDIA modules to one without (`--force` overrides). Added `entry-version`, and the entry checks in `status`.
 
 ## Dependencies
 
