@@ -48,6 +48,12 @@ NVIDIA_VARIANTS = {
     "linux-cachyos-eac-nvidia-580xx": ("NV_580_VER", "nvidia-580xx-utils"),
 }
 
+# Repository of the x86-64-v3 kernel and NVIDIA builds. The kernel and NVIDIA
+# ebuilds carry it as V3_REPO; for a release the x86-64-v3 repository skipped
+# it is GENERIC_REPO instead (see bump_one).
+V3_REPO = "x86_64_v3/cachyos-v3"
+GENERIC_REPO = "x86_64/cachyos"
+
 class MirrorError(Exception):
     """The mirror gave an answer that says nothing about whether a file exists."""
 
@@ -70,8 +76,9 @@ def mirror_has(url):
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise MirrorError(f"{url}: {e}") from e
 
-# Upstream file URL(s) for an existing ebuild version, from the reverse mapping
-def upstream_urls(cp, pv):
+# Upstream file URL(s) for an existing ebuild version, from the reverse mapping.
+# v3_repo is the ebuild's V3_REPO (see ebuild_v3_repo).
+def upstream_urls(cp, pv, v3_repo=V3_REPO):
     name, repo, _ = PACKAGES[cp]
     base, rel = pv.rsplit("_p", 1)
     if cp.startswith("sys-boot/"):
@@ -85,8 +92,19 @@ def upstream_urls(cp, pv):
     for n in names:
         urls.append(f"{MIRROR}/{repo}/{n}-{ver}-{arch}.pkg.tar.zst")
         if cp.startswith(("sys-kernel/", "x11-drivers/")):
-            urls.append(f"{MIRROR}/x86_64_v3/cachyos-v3/{n}-{ver}-{arch}.pkg.tar.zst")
-    return urls
+            urls.append(f"{MIRROR}/{v3_repo}/{n}-{ver}-{arch}.pkg.tar.zst")
+    return list(dict.fromkeys(urls))   # one entry when v3_repo is the generic repo
+
+# V3_REPO of an existing ebuild; ebuilds without the variable use V3_REPO
+def ebuild_v3_repo(ebuild):
+    m = re.search(r'^V3_REPO="([^"]*)"', ebuild.read_text(), flags=re.M)
+    return m.group(1) if m else V3_REPO
+
+def set_v3_repo(ebuild, v3_repo):
+    text, n = re.subn(r'^V3_REPO="[^"]*"', f'V3_REPO="{v3_repo}"', ebuild.read_text(), flags=re.M)
+    if n != 1:
+        raise SystemExit(f"bump.py: {ebuild.name} needs exactly one V3_REPO line, has {n}")
+    ebuild.write_text(text)
 
 def prune(cp, keep, dry):
     pn = cp.split("/")[1]
@@ -94,7 +112,7 @@ def prune(cp, keep, dry):
         pv = eb.stem[len(pn) + 1:]
         if pv in keep:
             continue
-        if not all(mirror_has(u) for u in upstream_urls(cp, pv)):
+        if not all(mirror_has(u) for u in upstream_urls(cp, pv, ebuild_v3_repo(eb))):
             print(f"{cp}: {pv} no longer on the mirror, removing")
             if not dry:
                 eb.unlink()
@@ -167,6 +185,18 @@ def ebuild_versions(cp):
     pvs = [p.stem[len(pn) + 1:] for p in (ROOT / cp).glob(f"{pn}-*.ebuild")]
     return sorted(pvs, key=vkey)
 
+# True when CachyOS's x86-64-v3 repository skipped kernel release `upstream`:
+# its file isn't there and the repository already has a newer kernel, so it
+# will never come. (CachyOS doesn't always build every release for both
+# repositories; 7.3.7-3, for example, only went to the generic one.) A v3
+# repository that is behind is only late, and the release waits for it.
+def v3_skipped(upstream):
+    v3 = VERSIONS.get(V3_REPO, {}).get("linux-cachyos-eac")
+    if not v3 or vkey(kernel_pv(v3)) <= vkey(kernel_pv(upstream)):
+        return False
+    url = upstream_urls("sys-kernel/cachyos-eac-kernel-bin", kernel_pv(upstream))[1]
+    return not mirror_has(url)
+
 # Add the ebuild for upstream version `upstream` if it is new and complete on
 # the mirror. Returns the newest version the overlay has afterwards.
 def bump_one(cp, name, repo, upstream, pv, dry):
@@ -180,14 +210,26 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         return pv
     # A release only counts once every file the ebuild needs is on the
     # mirror: the x86-64-v3 repository or the NVIDIA 580xx package can lag.
-    missing = [u for u in upstream_urls(cp, pv) if not mirror_has(u)]
+    # If the x86-64-v3 repository skipped this release, USE=x86-64-v3 gets the
+    # generic build of it: the kernel and its NVIDIA modules switch together,
+    # so the modules always match the kernel build they were signed for.
+    v3_repo = V3_REPO
+    if cp.startswith(("sys-kernel/", "x11-drivers/")) and v3_skipped(upstream):
+        v3_repo = GENERIC_REPO
+    missing = [u for u in upstream_urls(cp, pv, v3_repo) if not mirror_has(u)]
     if missing:
         print(f"{cp}: {pv} not complete on the mirror yet, skipping: {' '.join(missing)}")
         return existing[-1]
     src = ROOT / cp / f"{pn}-{existing[-1]}.ebuild"
     print(f"{cp}: new version {upstream} -> {pv} (from {src.name})")
+    if v3_repo != V3_REPO:
+        print(f"  {V3_REPO} skipped {upstream} (it has "
+              f"{VERSIONS[V3_REPO]['linux-cachyos-eac']}); USE=x86-64-v3 installs the generic build")
     if not dry:
         shutil.copy(src, target)
+        # The ebuild copied from may have used the generic fallback
+        if cp.startswith(("sys-kernel/", "x11-drivers/")):
+            set_v3_repo(target, v3_repo)
     if cp.startswith("x11-drivers/"):
         update_nvidia_versions(target if not dry else src, repo, upstream, dry)
     return pv
@@ -199,6 +241,8 @@ def main():
     for cp, (name, repo, mapper) in PACKAGES.items():
         cache.setdefault(repo, repo_versions(repo))
         VERSIONS[repo] = cache[repo]
+        if cp.startswith(("sys-kernel/", "x11-drivers/")) and V3_REPO not in VERSIONS:
+            VERSIONS[V3_REPO] = repo_versions(V3_REPO)
         upstream = cache[repo].get(name)
         if not upstream:
             print(f"{cp}: {name} not found in {repo}", file=sys.stderr)

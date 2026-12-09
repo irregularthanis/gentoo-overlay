@@ -55,10 +55,13 @@ def http_error(url, code):
 
 
 class Mirror:
-    """Fakes urlopen: serves one repo DB and answers HEAD from a set of URLs."""
+    """Fakes urlopen: serves repo DBs and answers HEAD from a set of URLs.
+    Every repository serves `packages`, except those given in `repos`
+    ({repo path: packages})."""
 
-    def __init__(self, packages, present=(), errors=None):
+    def __init__(self, packages, present=(), errors=None, repos=None):
         self.db = repo_db(packages)
+        self.repos = {r: repo_db(p) for r, p in (repos or {}).items()}
         self.present = set(present)
         self.errors = errors or {}
 
@@ -67,7 +70,8 @@ class Mirror:
         if url in self.errors:
             raise http_error(url, self.errors[url])
         if url.endswith(".db"):
-            return FakeResponse(self.db)
+            repo = url[len(bump.MIRROR) + 1:].rsplit("/", 1)[0]
+            return FakeResponse(self.repos.get(repo, self.db))
         if url in self.present:
             return FakeResponse(b"")
         raise http_error(url, 404)
@@ -96,6 +100,15 @@ class VersionMapping(unittest.TestCase):
         for variant in ("nvidia-open", "nvidia-580xx"):
             self.assertTrue(any(f"linux-cachyos-eac-{variant}-7.3.7-3-" in u and "/cachyos-v3/" in u for u in n))
             self.assertTrue(any(f"linux-cachyos-eac-{variant}-7.3.7-3-" in u and "/x86_64/cachyos/" in u for u in n))
+
+    def test_upstream_urls_with_generic_v3_repo(self):
+        # A release the x86-64-v3 repository skipped: both USE settings use
+        # the generic file, listed once
+        self.assertEqual(bump.upstream_urls(KERNEL, "7.3.7_p3", bump.GENERIC_REPO), [
+            f"{bump.MIRROR}/x86_64/cachyos/linux-cachyos-eac-7.3.7-3-x86_64.pkg.tar.zst"])
+        n = bump.upstream_urls(NVIDIA, "7.3.7_p3", bump.GENERIC_REPO)
+        self.assertEqual(len(n), 2)
+        self.assertFalse(any("/cachyos-v3/" in u for u in n))
 
     def test_vkey_orders_numerically(self):
         pvs = ["7.3.10_p1", "7.3.7_p10", "7.3.7_p2", "7.4.0_p1"]
@@ -261,6 +274,61 @@ class Overlay(unittest.TestCase):
         before = self.ebuilds(KERNEL)
         self.run_main(Mirror(self.packages(new_ver), present=present))
         self.assertEqual(self.ebuilds(KERNEL), before)
+
+    def v3_ahead(self, new_ver, v3_ver):
+        """The generic repository has new_ver, the x86-64-v3 one already v3_ver."""
+        v3 = self.packages(v3_ver)
+        return {bump.V3_REPO: v3}, self.packages(new_ver)
+
+    def test_release_skipped_by_v3_uses_generic_build(self):
+        new_pv, new_ver = self.next_kernel()
+        # x86-64-v3 went past new_ver without building it
+        base = new_ver.rsplit("-", 1)[0]
+        later_ver = f"{base}-{int(new_ver.rsplit('-', 1)[1]) + 1}"
+        repos, packages = self.v3_ahead(new_ver, later_ver)
+        present = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" not in u}
+        present |= self.all_urls(self.current(KERNEL))
+        self.run_main(Mirror(packages, present=present, repos=repos), "--prune")
+        for cp in (KERNEL, NVIDIA):
+            pn = cp.split("/")[1]
+            eb = self.tmp / cp / f"{pn}-{new_pv}.ebuild"
+            self.assertTrue(eb.exists(), cp)
+            self.assertEqual(bump.ebuild_v3_repo(eb), bump.GENERIC_REPO, cp)
+            # Kept by --prune, since its files are on the mirror
+            self.assertIn(eb.name, self.ebuilds(cp))
+        # The other packages are untouched
+        for cp in (SDBOOT, KEY):
+            self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1]), bump.V3_REPO)
+
+    def test_lagging_v3_repository_is_waited_for(self):
+        new_pv, new_ver = self.next_kernel()
+        # x86-64-v3 still has the previous release: late, not skipped
+        repos, packages = self.v3_ahead(new_ver, self.upstream_of(KERNEL, self.current(KERNEL)))
+        present = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" not in u}
+        before = {cp: self.ebuilds(cp) for cp in (KERNEL, NVIDIA)}
+        self.run_main(Mirror(packages, present=present, repos=repos))
+        self.assertEqual({cp: self.ebuilds(cp) for cp in (KERNEL, NVIDIA)}, before)
+
+    def test_next_release_after_a_fallback_uses_v3_again(self):
+        new_pv, new_ver = self.next_kernel()
+        # The newest ebuild used the generic fallback
+        for cp in (KERNEL, NVIDIA):
+            bump.set_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1], bump.GENERIC_REPO)
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv)))
+        for cp in (KERNEL, NVIDIA):
+            pn = cp.split("/")[1]
+            self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / f"{pn}-{new_pv}.ebuild"), bump.V3_REPO)
+
+    def test_prune_uses_the_ebuilds_v3_repo(self):
+        new_pv, new_ver = self.next_kernel()
+        old = self.current(KERNEL)
+        for cp in (KERNEL, NVIDIA):
+            bump.set_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1], bump.GENERIC_REPO)
+        # The old release's generic files are still there, its v3 ones never were
+        present = self.all_urls(new_pv) | {u for u in self.all_urls(old) if "/cachyos-v3/" not in u}
+        self.run_main(Mirror(self.packages(new_ver), present=present), "--prune")
+        self.assertIn(f"cachyos-eac-kernel-bin-{old}.ebuild", self.ebuilds(KERNEL))
+        self.assertIn(f"cachyos-eac-nvidia-bin-{old}.ebuild", self.ebuilds(NVIDIA))
 
     def test_prune_removes_only_versions_that_are_gone(self):
         new_pv, new_ver = self.next_kernel()

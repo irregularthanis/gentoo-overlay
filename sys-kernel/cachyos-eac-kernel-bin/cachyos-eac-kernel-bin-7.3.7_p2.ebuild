@@ -9,11 +9,15 @@ inherit unpacker
 MY_PV="${PV%_p*}-${PV##*_p}"
 KV="${MY_PV}-cachyos-eac"
 MIRROR="https://mirror.cachyos.org/repo"
+# Repository of the USE=x86-64-v3 build. Set to x86_64/cachyos by
+# scripts/bump.py for releases CachyOS's x86-64-v3 repository skipped, so
+# that USE flag then installs the generic build of this version.
+V3_REPO="x86_64_v3/cachyos-v3"
 
 DESCRIPTION="CachyOS kernel signed for Easy Anti-Cheat Linux v2 (unmodified binary)"
 HOMEPAGE="https://github.com/CachyOS/linux-cachyos https://wiki.cachyos.org/configuration/easy_anti_cheat/"
 SRC_URI="
-	x86-64-v3? ( ${MIRROR}/x86_64_v3/cachyos-v3/linux-cachyos-eac-${MY_PV}-x86_64.pkg.tar.zst -> ${P}-x86-64-v3.tar.zst )
+	x86-64-v3? ( ${MIRROR}/${V3_REPO}/linux-cachyos-eac-${MY_PV}-x86_64.pkg.tar.zst -> ${P}-x86-64-v3.tar.zst )
 	!x86-64-v3? ( ${MIRROR}/x86_64/cachyos/linux-cachyos-eac-${MY_PV}-x86_64.pkg.tar.zst -> ${P}-x86-64.tar.zst )
 "
 S="${WORKDIR}"

@@ -17,7 +17,11 @@ NV_580_VER="580.196.07"
 
 DESCRIPTION="NVIDIA kernel modules signed by CachyOS for the EAC kernel (BETA, untested)"
 HOMEPAGE="https://github.com/irregularthanis/gentoo-overlay"
-V3_URI="${MIRROR}/x86_64_v3/cachyos-v3/linux-cachyos-eac-nvidia"
+# Repository of the USE=x86-64-v3 build. Set to x86_64/cachyos by
+# scripts/bump.py for releases CachyOS's x86-64-v3 repository skipped; it is
+# always the same as in the cachyos-eac-kernel-bin ebuild of this version.
+V3_REPO="x86_64_v3/cachyos-v3"
+V3_URI="${MIRROR}/${V3_REPO}/linux-cachyos-eac-nvidia"
 GEN_URI="${MIRROR}/x86_64/cachyos/linux-cachyos-eac-nvidia"
 PKG_SUFFIX="${MY_PV}-x86_64.pkg.tar.zst"
 SRC_URI="
