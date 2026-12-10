@@ -10,6 +10,12 @@ With --prune, also removes ebuilds whose upstream package file is no
 longer on the CachyOS mirror. The overlay follows upstream: only versions
 CachyOS still serves are kept installable.
 
+Exits with status 3 after the run when the overlay needs attention (see
+check_installable, bump_one and main): a package whose newest ebuild can't be
+downloaded, a release incomplete on the mirror for more than STUCK_DAYS, or a
+package missing from CachyOS's repository. The daily workflow still opens its
+pull request, then fails, so these don't go unnoticed.
+
 Usage: scripts/bump.py [--dry-run] [--prune]
 """
 import io
@@ -18,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -53,6 +60,18 @@ NVIDIA_VARIANTS = {
 # it is GENERIC_REPO instead (see bump_one).
 V3_REPO = "x86_64_v3/cachyos-v3"
 GENERIC_REPO = "x86_64/cachyos"
+
+# A release still incomplete on the mirror this many days after CachyOS built
+# it is reported as a problem: the missing files are probably never coming
+# (a package was renamed or dropped, or a repository skipped the release).
+STUCK_DAYS = 3
+
+# Problems found during the run, reported at the end (see main)
+PROBLEMS = []
+
+def problem(msg):
+    print(f"problem: {msg}")
+    PROBLEMS.append(msg)
 
 class MirrorError(Exception):
     """The mirror gave an answer that says nothing about whether a file exists."""
@@ -136,6 +155,7 @@ def repo_versions(repo):
         data = r.read()
     out = {}
     DEPENDS.setdefault(repo, {})
+    BUILDDATES.setdefault(repo, {})
     with open_db(data) as t:
         for m in t.getmembers():
             if not m.name.endswith("/desc"):
@@ -151,9 +171,12 @@ def repo_versions(repo):
             ver = fields["VERSION"].split(":", 1)[-1]   # drop epoch
             out[fields["NAME"]] = ver
             DEPENDS[repo][fields["NAME"]] = deps
+            if fields.get("BUILDDATE", "").isdigit():
+                BUILDDATES[repo][fields["NAME"]] = int(fields["BUILDDATE"])
     return out
 
 DEPENDS = {}
+BUILDDATES = {}   # repo -> package -> build time (Unix seconds)
 
 # Rewrite NV_OPEN_VER / NV_580_VER in an NVIDIA ebuild from the module
 # packages' DEPENDS (e.g. nvidia-utils=620.85.02).
@@ -219,6 +242,12 @@ def bump_one(cp, name, repo, upstream, pv, dry):
     missing = [u for u in upstream_urls(cp, pv, v3_repo) if not mirror_has(u)]
     if missing:
         print(f"{cp}: {pv} not complete on the mirror yet, skipping: {' '.join(missing)}")
+        built = BUILDDATES.get(repo, {}).get(name)
+        if built is not None:
+            days = (time.time() - built) / 86400
+            if days > STUCK_DAYS:
+                problem(f"{cp}: {pv} was built {days:.0f} days ago and is still not complete "
+                        f"on the mirror; these files may never come: {' '.join(missing)}")
         return existing[-1]
     src = ROOT / cp / f"{pn}-{existing[-1]}.ebuild"
     print(f"{cp}: new version {upstream} -> {pv} (from {src.name})")
@@ -234,9 +263,24 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         update_nvidia_versions(target if not dry else src, repo, upstream, dry)
     return pv
 
+# Report a package whose newest ebuild can't be downloaded: Portage picks the
+# newest version, so the package can't be installed. (Pruning keeps the
+# newest ebuild even when its files are gone.)
+def check_installable(cp, pv):
+    pn = cp.split("/")[1]
+    eb = ROOT / cp / f"{pn}-{pv}.ebuild"
+    if not eb.exists():
+        return   # --dry-run: the release was just found complete, but not added
+    missing = [u for u in upstream_urls(cp, pv, ebuild_v3_repo(eb)) if not mirror_has(u)]
+    if missing:
+        problem(f"{cp}: no installable version: the files of the newest ebuild, {pv}, "
+                f"are gone from the mirror: {' '.join(missing)}")
+
+# Returns the problems found (see PROBLEMS); empty when all is well
 def main():
     dry = "--dry-run" in sys.argv
     do_prune = "--prune" in sys.argv
+    PROBLEMS.clear()
     cache = {}
     for cp, (name, repo, mapper) in PACKAGES.items():
         cache.setdefault(repo, repo_versions(repo))
@@ -245,7 +289,7 @@ def main():
             VERSIONS[V3_REPO] = repo_versions(V3_REPO)
         upstream = cache[repo].get(name)
         if not upstream:
-            print(f"{cp}: {name} not found in {repo}", file=sys.stderr)
+            problem(f"{cp}: {name} not found in {repo}; CachyOS may have renamed or dropped it")
             continue
         pv = mapper(upstream)
         newest = bump_one(cp, name, repo, upstream, pv, dry)
@@ -254,9 +298,16 @@ def main():
         # at least one ebuild.
         if do_prune:
             prune(cp, {pv, newest}, dry)
+        check_installable(cp, newest)
+    return list(PROBLEMS)
 
 if __name__ == "__main__":
     try:
-        main()
+        problems = main()
     except MirrorError as e:
         sys.exit(f"bump.py: mirror error, nothing changed reliably: {e}")
+    if problems:
+        print(f"bump.py: {len(problems)} problem(s) need attention:", file=sys.stderr)
+        for msg in problems:
+            print(f"  {msg}", file=sys.stderr)
+        sys.exit(3)

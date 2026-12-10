@@ -44,9 +44,20 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends sbsigntool zstd
 
+      # Exit status 3: the overlay needs attention (no installable version, a
+      # release stuck incomplete on the mirror, a package gone from CachyOS's
+      # repository). The rest of the job still runs, so a release that is
+      # complete still gets its pull request; the last step then fails the run.
       - name: Run bump.py
+        id: bump
         run: |
-          python3 scripts/bump.py --prune | tee "$RUNNER_TEMP/bump.log"
+          rc=0
+          python3 scripts/bump.py --prune | tee "$RUNNER_TEMP/bump.log" || rc=$?
+          if [ "$rc" = 3 ]; then
+            echo "problems=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
 
       - name: Changed packages
         id: changes
@@ -164,3 +175,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run ci.yml --ref bump/cachyos -R "$GITHUB_REPOSITORY"
+
+      # GitHub emails a failed scheduled run to whoever last changed the cron
+      # schedule (the repository owner here), so the problems bump.py found
+      # don't sit unnoticed behind a green run.
+      - name: Fail on problems bump.py found
+        if: steps.bump.outputs.problems == 'true'
+        run: |
+          grep '^problem: ' "$RUNNER_TEMP/bump.log" | sed 's/^problem: /::error::/'
+          exit 1

@@ -1,10 +1,12 @@
 """Offline tests for scripts/bump.py. Run: python3 -m unittest discover -s scripts/tests"""
 import importlib.util
 import io
+import runpy
 import shutil
 import subprocess
 import tarfile
 import tempfile
+import time
 import unittest
 import urllib.error
 from pathlib import Path
@@ -22,13 +24,16 @@ NVIDIA = "x11-drivers/cachyos-eac-nvidia-bin"
 
 
 def repo_db(packages):
-    """A pacman repository database: {name: (version, [depends])}."""
+    """A pacman repository database: {name: (version, [depends])}, or
+    {name: (version, [depends], build time)}."""
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w:gz") as t:
-        for name, (ver, deps) in packages.items():
+        for name, (ver, deps, *built) in packages.items():
             text = f"%NAME%\n{name}\n\n%VERSION%\n{ver}\n\n"
             if deps:
                 text += "%DEPENDS%\n" + "\n".join(deps) + "\n\n"
+            if built:
+                text += f"%BUILDDATE%\n{built[0]}\n\n"
             data = text.encode()
             info = tarfile.TarInfo(f"{name}-{ver}/desc")
             info.size = len(data)
@@ -189,7 +194,7 @@ class MirrorHas(unittest.TestCase):
                 bump.mirror_has(self.URL)
 
 
-class Overlay(unittest.TestCase):
+class OverlayCase(unittest.TestCase):
     """Runs main() against a temporary copy of the overlay."""
 
     def setUp(self):
@@ -199,6 +204,7 @@ class Overlay(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
         bump.DEPENDS.clear()
         bump.VERSIONS.clear()
+        bump.BUILDDATES.clear()
 
     def ebuilds(self, cp):
         pn = cp.split("/")[1]
@@ -222,7 +228,7 @@ class Overlay(unittest.TestCase):
              mock.patch.object(bump.urllib.request, "urlopen", mirror), \
              mock.patch.object(bump.sys, "argv", ["bump.py", *args]), \
              mock.patch("builtins.print"):
-            bump.main()
+            return bump.main()
 
     def packages(self, kernel_ver, nvidia_ver=None, open_utils="620.85.02", legacy_utils="580.196.07"):
         nvidia_ver = nvidia_ver or kernel_ver
@@ -246,6 +252,8 @@ class Overlay(unittest.TestCase):
         base, rel = pv.rsplit("_p", 1)
         return f"{base}_p{int(rel) + 1}", f"{base}-{int(rel) + 1}"
 
+
+class Overlay(OverlayCase):
     def test_up_to_date_changes_nothing(self):
         before = {cp: self.ebuilds(cp) for cp in bump.PACKAGES}
         pv = self.current(KERNEL)
@@ -363,6 +371,108 @@ class Overlay(unittest.TestCase):
         # The run aborts (so CI opens no pull request) and nothing was pruned
         for eb in before[KERNEL]:
             self.assertIn(eb, self.ebuilds(KERNEL))
+
+
+class HealthChecks(OverlayCase):
+    """Problems main() reports, so the daily run fails instead of passing."""
+
+    def built(self, packages, days_ago):
+        """packages with the kernel and NVIDIA packages built days_ago."""
+        when = int(time.time() - days_ago * 86400)
+        return {n: (v, d, when) if n.startswith("linux-") else (v, d)
+                for n, (v, d) in packages.items()}
+
+    def test_healthy_run_reports_nothing(self):
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        self.assertEqual(self.run_main(mirror, "--prune"), [])
+
+    def test_newest_ebuild_gone_is_a_problem(self):
+        # Up to date with CachyOS, but its generic kernel file is gone
+        pv = self.current(KERNEL)
+        gone = bump.upstream_urls(KERNEL, pv)[0]
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv) - {gone})
+        problems = self.run_main(mirror, "--prune")
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"{KERNEL}: no installable version", problems[0])
+        self.assertIn(gone, problems[0])
+
+    def test_new_release_replacing_a_gone_one_reports_nothing(self):
+        # The old release is gone, the new one is complete: the bump fixes it
+        new_pv, new_ver = self.next_kernel()
+        mirror = Mirror(self.packages(new_ver), present=self.all_urls(new_pv))
+        self.assertEqual(self.run_main(mirror, "--prune"), [])
+
+    def test_dry_run_does_not_report_the_release_it_would_add(self):
+        new_pv, new_ver = self.next_kernel()
+        mirror = Mirror(self.packages(new_ver), present=self.all_urls(new_pv))
+        self.assertEqual(self.run_main(mirror, "--dry-run", "--prune"), [])
+
+    def test_release_incomplete_past_stuck_days_is_a_problem(self):
+        new_pv, new_ver = self.next_kernel()
+        missing = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" in u}
+        present = (self.all_urls(new_pv) - missing) | self.all_urls(self.current(KERNEL))
+        packages = self.built(self.packages(new_ver), bump.STUCK_DAYS + 2)
+        problems = self.run_main(Mirror(packages, present=present))
+        stuck = [p for p in problems if "still not complete" in p]
+        self.assertEqual({p.split(":")[0] for p in stuck}, {KERNEL, NVIDIA}, problems)
+        for p in stuck:
+            self.assertIn("/cachyos-v3/", p)
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_recently_built_incomplete_release_is_waited_for(self):
+        new_pv, new_ver = self.next_kernel()
+        present = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" not in u}
+        present |= self.all_urls(self.current(KERNEL))
+        packages = self.built(self.packages(new_ver), bump.STUCK_DAYS - 2)
+        self.assertEqual(self.run_main(Mirror(packages, present=present)), [])
+
+    def test_dropped_nvidia_variant_is_a_problem_once_stuck(self):
+        # CachyOS stops building the 580xx modules: its file never comes
+        new_pv, new_ver = self.next_kernel()
+        present = {u for u in self.all_urls(new_pv) if "-580xx-" not in u}
+        present |= self.all_urls(self.current(KERNEL))
+        packages = self.built(self.packages(new_ver), bump.STUCK_DAYS + 2)
+        del packages["linux-cachyos-eac-nvidia-580xx"]
+        problems = self.run_main(Mirror(packages, present=present))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{NVIDIA}: "), problems)
+        self.assertIn("-580xx-", problems[0])
+        # The kernel itself is bumped
+        self.assertIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+
+    def test_package_missing_from_the_repository_is_a_problem(self):
+        pv = self.current(KERNEL)
+        packages = self.packages(self.upstream_of(KERNEL, pv))
+        del packages["cachyos-eac-signing-key"]
+        problems = self.run_main(Mirror(packages, present=self.all_urls(pv)))
+        self.assertEqual(problems, [f"{KEY}: cachyos-eac-signing-key not found in x86_64/cachyos; "
+                                    "CachyOS may have renamed or dropped it"])
+
+    def run_script(self, mirror, *args):
+        """Runs bump.py as a script from the temporary overlay, so its ROOT is
+        the copy. Returns the exit status."""
+        (self.tmp / "scripts").mkdir()
+        shutil.copy(ROOT / "scripts" / "bump.py", self.tmp / "scripts" / "bump.py")
+        with mock.patch("urllib.request.urlopen", mirror), \
+             mock.patch.object(bump.sys, "argv", ["bump.py", *args]), \
+             mock.patch("builtins.print"):
+            try:
+                runpy.run_path(str(self.tmp / "scripts" / "bump.py"), run_name="__main__")
+            except SystemExit as e:
+                return e.code
+        return 0
+
+    def test_script_exits_3_on_problems(self):
+        pv = self.current(KERNEL)
+        gone = bump.upstream_urls(KERNEL, pv)[0]
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv) - {gone})
+        self.assertEqual(self.run_script(mirror, "--prune"), 3)
+
+    def test_script_exits_0_when_healthy(self):
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        self.assertEqual(self.run_script(mirror, "--prune"), 0)
 
 
 if __name__ == "__main__":
