@@ -264,6 +264,10 @@ class Overlay(OverlayCase):
     def test_new_release_copies_newest_ebuild_and_keeps_old(self):
         new_pv, new_ver = self.next_kernel()
         old = self.ebuilds(KERNEL)
+        # The overlay's newest ebuild may be a fallback one (V3_REPO generic),
+        # whose copy gets V3_REPO back; test_new_release_copies_a_fallback_ebuild
+        # covers that case
+        bump.set_v3_repo(self.tmp / KERNEL / old[-1], bump.V3_REPO)
         mirror = Mirror(self.packages(new_ver, open_utils="621.1.1", legacy_utils="580.200.1"),
                         present=self.all_urls(new_pv) | self.all_urls(self.current(KERNEL)))
         self.run_main(mirror)
@@ -326,6 +330,17 @@ class Overlay(OverlayCase):
         for cp in (KERNEL, NVIDIA):
             pn = cp.split("/")[1]
             self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / f"{pn}-{new_pv}.ebuild"), bump.V3_REPO)
+
+    def test_new_release_copies_a_fallback_ebuild(self):
+        # Copied byte for byte from a fallback ebuild, except V3_REPO
+        new_pv, new_ver = self.next_kernel()
+        old = self.ebuilds(KERNEL)
+        bump.set_v3_repo(self.tmp / KERNEL / old[-1], bump.GENERIC_REPO)
+        src = (self.tmp / KERNEL / old[-1]).read_text()
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv)))
+        new = (self.tmp / KERNEL / f"cachyos-eac-kernel-bin-{new_pv}.ebuild").read_text()
+        self.assertEqual(new, src.replace(f'V3_REPO="{bump.GENERIC_REPO}"', f'V3_REPO="{bump.V3_REPO}"'))
+        self.assertNotEqual(new, src)
 
     def test_prune_uses_the_ebuilds_v3_repo(self):
         new_pv, new_ver = self.next_kernel()
