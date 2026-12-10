@@ -16,7 +16,11 @@ downloaded, a release incomplete on the mirror for more than STUCK_DAYS, or a
 package missing from CachyOS's repository. The daily workflow still opens its
 pull request, then fails, so these don't go unnoticed.
 
-Usage: scripts/bump.py [--dry-run] [--prune]
+Unless --dry-run is given, also updates the versions the docs list (see
+update_docs). With --summary FILE, writes a Markdown table of what changed
+per package, for the pull request.
+
+Usage: scripts/bump.py [--dry-run] [--prune] [--summary FILE]
 """
 import io
 import re
@@ -72,6 +76,12 @@ PROBLEMS = []
 def problem(msg):
     print(f"problem: {msg}")
     PROBLEMS.append(msg)
+
+# Notes per package for the summary table (see write_summary)
+NOTES = {}
+
+def note(cp, msg):
+    NOTES.setdefault(cp, []).append(msg)
 
 class MirrorError(Exception):
     """The mirror gave an answer that says nothing about whether a file exists."""
@@ -133,6 +143,7 @@ def prune(cp, keep, dry):
             continue
         if not all(mirror_has(u) for u in upstream_urls(cp, pv, ebuild_v3_repo(eb))):
             print(f"{cp}: {pv} no longer on the mirror, removing")
+            note(cp, f"Removed {pv}: no longer on the mirror")
             if not dry:
                 eb.unlink()
 
@@ -242,6 +253,7 @@ def bump_one(cp, name, repo, upstream, pv, dry):
     missing = [u for u in upstream_urls(cp, pv, v3_repo) if not mirror_has(u)]
     if missing:
         print(f"{cp}: {pv} not complete on the mirror yet, skipping: {' '.join(missing)}")
+        note(cp, f"{pv} not complete on the mirror yet")
         built = BUILDDATES.get(repo, {}).get(name)
         if built is not None:
             days = (time.time() - built) / 86400
@@ -254,6 +266,8 @@ def bump_one(cp, name, repo, upstream, pv, dry):
     if v3_repo != V3_REPO:
         print(f"  {V3_REPO} skipped {upstream} (it has "
               f"{VERSIONS[V3_REPO]['linux-cachyos-eac']}); USE=x86-64-v3 installs the generic build")
+        note(cp, f"CachyOS's x86-64-v3 repository skipped {upstream} (it has "
+                 f"{VERSIONS[V3_REPO]['linux-cachyos-eac']}): `USE=x86-64-v3` installs the generic build")
     if not dry:
         shutil.copy(src, target)
         # The ebuild copied from may have used the generic fallback
@@ -276,11 +290,70 @@ def check_installable(cp, pv):
         problem(f"{cp}: no installable version: the files of the newest ebuild, {pv}, "
                 f"are gone from the mirror: {' '.join(missing)}")
 
+def nvidia_versions(ebuild):
+    text = ebuild.read_text()
+    return {var: m.group(1) for var, _ in NVIDIA_VARIANTS.values()
+            if (m := re.search(rf'^{var}="([^"]*)"', text, flags=re.M))}
+
+# Keep the versions the docs list in step with the newest ebuilds: the Version
+# column of the README's package table, and the nvidia-drivers versions in the
+# NVIDIA package's README. A table or line that can't be found is a problem,
+# so a changed doc layout doesn't leave stale versions behind silently.
+def update_docs():
+    readme = ROOT / "README.md"
+    text = readme.read_text()
+    for cp in PACKAGES:
+        pv = ebuild_versions(cp)[-1]
+        text, n = re.subn(rf'^(\| \[`{re.escape(cp)}`\]\([^)]*\) \| )[^|]*?( \|)',
+                          lambda m: f"{m.group(1)}{pv}{m.group(2)}", text, flags=re.M)
+        if n != 1:
+            problem(f"README.md: no row for {cp} in the package table, its version was not updated")
+    readme.write_text(text)
+
+    cp = "x11-drivers/cachyos-eac-nvidia-bin"
+    pv = ebuild_versions(cp)[-1]
+    nv = nvidia_versions(ROOT / cp / f"{cp.split('/')[1]}-{pv}.ebuild")
+    doc = ROOT / cp / "README.md"
+    text = doc.read_text()
+    text, n1 = re.subn(r'^(\| Required `nvidia-drivers` \(exact\) \| )[^|]*?( \| )[^|]*?( \|)$',
+                       lambda m: f"{m.group(1)}{nv.get('NV_OPEN_VER')}{m.group(2)}{nv.get('NV_580_VER')}{m.group(3)}",
+                       text, flags=re.M)
+    kernel = pv.replace("_p", "-")
+    text, n2 = re.subn(r'^These are the versions for EAC kernel [^;]*;',
+                       f"These are the versions for EAC kernel {kernel};", text, flags=re.M)
+    if n1 != 1 or n2 != 1 or len(nv) != len(NVIDIA_VARIANTS):
+        problem(f"{cp}/README.md: the nvidia-drivers versions table or its kernel line "
+                f"was not found, so they were not updated")
+    doc.write_text(text)
+
+# Markdown table of what the run changed, for the pull request text
+def write_summary(path, before):
+    rows = ["| Package | Before | After | Notes |", "|---|---|---|---|"]
+    for cp in PACKAGES:
+        old = before.get(cp, "–")
+        new = ebuild_versions(cp)[-1] if ebuild_versions(cp) else "–"
+        notes = list(NOTES.get(cp, []))
+        if cp.startswith("x11-drivers/") and new != old:
+            nv = nvidia_versions(ROOT / cp / f"{cp.split('/')[1]}-{new}.ebuild")
+            notes.append(f"Requires `nvidia-drivers` {nv.get('NV_OPEN_VER')} (`USE=kernel-open`) "
+                         f"or {nv.get('NV_580_VER')} (580xx)")
+        if new == old and not notes:
+            notes.append("Up to date")
+        after = f"**{new}**" if new != old else new
+        rows.append(f"| `{cp}` | {old} | {after} | {'<br>'.join(notes)} |")
+    if PROBLEMS:
+        rows += ["", "**Problems** (the run fails after opening this pull request):", ""]
+        rows += [f"- {p}" for p in PROBLEMS]
+    Path(path).write_text("\n".join(rows) + "\n")
+
 # Returns the problems found (see PROBLEMS); empty when all is well
 def main():
     dry = "--dry-run" in sys.argv
     do_prune = "--prune" in sys.argv
+    summary = sys.argv[sys.argv.index("--summary") + 1] if "--summary" in sys.argv else None
     PROBLEMS.clear()
+    NOTES.clear()
+    before = {cp: v[-1] for cp in PACKAGES if (v := ebuild_versions(cp))}
     cache = {}
     for cp, (name, repo, mapper) in PACKAGES.items():
         cache.setdefault(repo, repo_versions(repo))
@@ -299,6 +372,10 @@ def main():
         if do_prune:
             prune(cp, {pv, newest}, dry)
         check_installable(cp, newest)
+    if not dry:
+        update_docs()
+    if summary:
+        write_summary(summary, before)
     return list(PROBLEMS)
 
 if __name__ == "__main__":

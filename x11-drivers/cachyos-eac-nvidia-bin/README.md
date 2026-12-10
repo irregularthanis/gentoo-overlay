@@ -22,7 +22,7 @@ NVIDIA kernel modules for the CachyOS EAC kernel, repackaged unmodified from Cac
 | Required `nvidia-drivers` (exact) | 620.85.02 | 580.196.07 |
 | Installable today | ✅ testing only: accept `~amd64` for that version (see Install) | ✅ |
 
-These are the versions for EAC kernel 7.3.7-2; each kernel release may change them.
+These are the versions for EAC kernel 7.3.7-3; each kernel release may change them.
 
 NVIDIA's userspace libraries must be **exactly** the same version as the kernel module, so the package requires that version of `x11-drivers/nvidia-drivers`. That is also the version your normal kernel uses. `nvidia-drivers` keeps building its own modules for your normal kernel as usual. These modules only go into the EAC kernel's module directory.
 

@@ -201,6 +201,8 @@ class OverlayCase(unittest.TestCase):
         self.tmp = Path(tempfile.mkdtemp())
         for cp in bump.PACKAGES:
             shutil.copytree(ROOT / cp, self.tmp / cp)
+        # Its package table gets the new versions (bump.update_docs)
+        shutil.copy(ROOT / "README.md", self.tmp / "README.md")
         self.addCleanup(shutil.rmtree, self.tmp)
         bump.DEPENDS.clear()
         bump.VERSIONS.clear()
@@ -488,6 +490,98 @@ class HealthChecks(OverlayCase):
         pv = self.current(KERNEL)
         mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
         self.assertEqual(self.run_script(mirror, "--prune"), 0)
+
+
+class Docs(OverlayCase):
+    """The versions the docs list, and the summary table for the pull request."""
+
+    NV_README = NVIDIA + "/README.md"
+
+    def readme_row(self, cp):
+        return next(l for l in (self.tmp / "README.md").read_text().splitlines()
+                    if l.startswith(f"| [`{cp}`]"))
+
+    def test_docs_follow_a_new_release(self):
+        new_pv, new_ver = self.next_kernel()
+        mirror = Mirror(self.packages(new_ver, open_utils="621.1.1", legacy_utils="580.200.1"),
+                        present=self.all_urls(new_pv))
+        self.assertEqual(self.run_main(mirror, "--prune"), [])
+        for cp in (KERNEL, NVIDIA):
+            self.assertIn(f") | {new_pv} | ", self.readme_row(cp))
+        for cp in (SDBOOT, KEY):
+            self.assertIn(f") | {self.current(cp)} | ", self.readme_row(cp))
+        nv = (self.tmp / self.NV_README).read_text()
+        self.assertIn("| Required `nvidia-drivers` (exact) | 621.1.1 | 580.200.1 |", nv)
+        self.assertIn(f"These are the versions for EAC kernel {new_ver};", nv)
+
+    def test_dry_run_leaves_docs_alone(self):
+        new_pv, new_ver = self.next_kernel()
+        before = [(self.tmp / f).read_text() for f in ("README.md", self.NV_README)]
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv)), "--dry-run")
+        self.assertEqual([(self.tmp / f).read_text() for f in ("README.md", self.NV_README)], before)
+
+    def test_docs_update_is_stable(self):
+        # A second run with nothing new changes nothing more
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        self.run_main(mirror)
+        first = [(self.tmp / f).read_text() for f in ("README.md", self.NV_README)]
+        self.run_main(mirror)
+        self.assertEqual([(self.tmp / f).read_text() for f in ("README.md", self.NV_README)], first)
+
+    def test_missing_table_row_is_a_problem(self):
+        readme = self.tmp / "README.md"
+        row = self.readme_row(KERNEL)
+        readme.write_text(readme.read_text().replace(row + "\n", ""))
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        problems = self.run_main(mirror)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"no row for {KERNEL}", problems[0])
+
+    def test_missing_nvidia_versions_table_is_a_problem(self):
+        doc = self.tmp / self.NV_README
+        doc.write_text(doc.read_text().replace("| Required `nvidia-drivers` (exact) |", "| Required |"))
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        problems = self.run_main(mirror)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("nvidia-drivers versions table", problems[0])
+
+    def summary(self, mirror, *args):
+        path = self.tmp / "summary.md"
+        problems = self.run_main(mirror, "--summary", str(path), *args)
+        return path.read_text(), problems
+
+    def test_summary_table_for_a_fallback_release(self):
+        new_pv, new_ver = self.next_kernel()
+        old = self.current(KERNEL)
+        later = f"{new_ver.rsplit('-', 1)[0]}-{int(new_ver.rsplit('-', 1)[1]) + 1}"
+        present = {u for u in self.all_urls(new_pv) if "/cachyos-v3/" not in u}
+        mirror = Mirror(self.packages(new_ver, open_utils="621.1.1"), present=present,
+                        repos={bump.V3_REPO: self.packages(later)})
+        text, problems = self.summary(mirror, "--prune")
+        self.assertEqual(problems, [])
+        lines = text.splitlines()
+        self.assertEqual(lines[0], "| Package | Before | After | Notes |")
+        kernel = next(l for l in lines if l.startswith(f"| `{KERNEL}` |"))
+        self.assertTrue(kernel.startswith(f"| `{KERNEL}` | {old} | **{new_pv}** | "), kernel)
+        self.assertIn(f"x86-64-v3 repository skipped {new_ver}", kernel)
+        self.assertIn(f"Removed {old}: no longer on the mirror", kernel)
+        nvidia = next(l for l in lines if l.startswith(f"| `{NVIDIA}` |"))
+        self.assertIn("Requires `nvidia-drivers` 621.1.1 (`USE=kernel-open`)", nvidia)
+        sdboot = next(l for l in lines if l.startswith(f"| `{SDBOOT}` |"))
+        self.assertIn("Up to date", sdboot)
+        self.assertNotIn("**", sdboot)
+
+    def test_summary_lists_problems(self):
+        pv = self.current(KERNEL)
+        gone = bump.upstream_urls(KERNEL, pv)[0]
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv) - {gone})
+        text, problems = self.summary(mirror)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("**Problems**", text)
+        self.assertIn(f"- {problems[0]}", text)
 
 
 if __name__ == "__main__":

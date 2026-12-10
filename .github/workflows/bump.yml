@@ -52,7 +52,7 @@ jobs:
         id: bump
         run: |
           rc=0
-          python3 scripts/bump.py --prune | tee "$RUNNER_TEMP/bump.log" || rc=$?
+          python3 scripts/bump.py --prune --summary "$RUNNER_TEMP/summary.md" | tee "$RUNNER_TEMP/bump.log" || rc=$?
           if [ "$rc" = 3 ]; then
             echo "problems=true" >> "$GITHUB_OUTPUT"
           elif [ "$rc" != 0 ]; then
@@ -145,9 +145,17 @@ jobs:
             echo "body<<EOF"
             echo "New CachyOS EAC packages are complete on the mirror."
             echo
+            cat "$RUNNER_TEMP/summary.md"
+            echo
+            echo "The versions in the README's package table and the NVIDIA README are updated to match."
+            echo
+            echo "<details><summary>bump.py output</summary>"
+            echo
             echo '```'
             cat "$RUNNER_TEMP/bump.log"
             echo '```'
+            echo
+            echo "</details>"
             echo
             echo "Passed before this pull request was opened: Manifests generated from the downloaded files, kernel and systemd-boot signatures (CachyOS EAC CA only, CA fingerprint pinned), pkgcheck and the script tests."
             echo
