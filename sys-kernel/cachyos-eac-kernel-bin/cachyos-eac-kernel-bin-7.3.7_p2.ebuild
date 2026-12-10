@@ -56,6 +56,12 @@ src_install() {
 pkg_postinst() {
 	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
 
+	if use x86-64-v3 && [[ ${V3_REPO} != x86_64_v3/* ]]; then
+		elog "CachyOS has no x86-64-v3 build of ${MY_PV}, so the generic build was"
+		elog "installed. It runs on every x86-64 CPU; the next release with an"
+		elog "x86-64-v3 build switches back."
+	fi
+
 	if use nvidia; then
 		# cachyos-eac-nvidia-bin-${PV} is installed next and switches the
 		# entry once its modules are in place
