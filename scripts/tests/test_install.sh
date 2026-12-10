@@ -70,16 +70,22 @@ KV="${KPV%_p*}-${KPV##*_p}-cachyos-eac"
 
 # on_mirror VARIANT: true when every file of the newest kernel for VARIANT is
 # on CachyOS's mirror. CachyOS deletes old files, so an older version may only
-# exist in one build.
+# exist in one build. The x86-64-v3 file comes from the ebuild's V3_REPO:
+# for a release CachyOS's x86-64-v3 repository skipped, that is the generic
+# repository, USE=x86-64-v3 installs the generic build, and that gets tested.
 on_mirror() {
-	python3 -I - "$OVERLAY/scripts/bump.py" "$KPV" "$1" <<'EOF'
+	python3 -I - "$OVERLAY/scripts/bump.py" "$KPV" "$1" \
+		"$OVERLAY/sys-kernel/cachyos-eac-kernel-bin/cachyos-eac-kernel-bin-$KPV.ebuild" <<'EOF'
 import importlib.util, sys
+from pathlib import Path
 spec = importlib.util.spec_from_file_location("bump", sys.argv[1])
 bump = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bump)
-urls = bump.upstream_urls("sys-kernel/cachyos-eac-kernel-bin", sys.argv[2])
-want = [u for u in urls if ("/x86_64_v3/" in u) == (sys.argv[3] == "x86-64-v3")]
-sys.exit(0 if want and all(bump.mirror_has(u) for u in want) else 1)
+v3_repo = bump.ebuild_v3_repo(Path(sys.argv[4]))
+urls = bump.upstream_urls("sys-kernel/cachyos-eac-kernel-bin", sys.argv[2], v3_repo)
+# [generic, x86-64-v3], or only [generic] when V3_REPO is the generic repository
+want = urls[-1] if sys.argv[3] == "x86-64-v3" else urls[0]
+sys.exit(0 if bump.mirror_has(want) else 1)
 EOF
 }
 

@@ -83,7 +83,7 @@ The test certificates are generated for each run and deleted afterwards.
 
 Installs the packages on a real Gentoo system, checks them, removes them and checks that nothing is left. The CI job **Install and remove** runs it in Gentoo's official `gentoo/stage3` container image, one step per phase, on pull requests and manual runs. It takes about two minutes, because the dependencies come prebuilt from Gentoo's binary package server.
 
-For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS's mirror:
+For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS's mirror. For a release CachyOS's x86-64-v3 repository skipped, the ebuild's `V3_REPO` points `USE=x86-64-v3` at the generic file, and that is what the x86-64-v3 case installs:
 
 | Step | What happens |
 |---|---|
