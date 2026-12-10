@@ -12,7 +12,7 @@ MIRROR="https://mirror.cachyos.org/repo"
 # Repository of the USE=x86-64-v3 build. Set to x86_64/cachyos by
 # scripts/bump.py for releases CachyOS's x86-64-v3 repository skipped, so
 # that USE flag then installs the generic build of this version.
-V3_REPO="x86_64_v3/cachyos-v3"
+V3_REPO="x86_64/cachyos"
 
 DESCRIPTION="CachyOS kernel signed for Easy Anti-Cheat Linux v2 (unmodified binary)"
 HOMEPAGE="https://github.com/CachyOS/linux-cachyos https://wiki.cachyos.org/configuration/easy_anti_cheat/"
