@@ -50,7 +50,7 @@ Offline unit tests for `scripts/bump.py`. A fake mirror stands in for `mirror.ca
 | Version mapping | `7.3.7-2` → `7.3.7_p2`, `262.2_1-1` → `262.2.1_p1`; the URLs computed back from an ebuild version for each package, including both NVIDIA variants and the x86-64-v3 repository; numeric version ordering (`7.3.10` after `7.3.7`) |
 | Repository database | Versions and dependencies are read from the database; epochs are dropped; zstd databases work on Pythons whose `tarfile` can't read zstd |
 | Mirror answers | A file counts as present only for a real download. 404, 410 and the HTML page the mirror sends for missing files count as gone. 403, 5xx and network errors stop the run |
-| Bumping | A new release copies the newest ebuild and updates the NVIDIA driver versions; older ebuilds stay; nothing changes when up to date or with `--dry-run`; a release missing any file (e.g. the x86-64-v3 build) is skipped |
+| Bumping | A new release copies the newest ebuild and updates the NVIDIA driver versions; older ebuilds stay; nothing changes when up to date or with `--dry-run`; a release missing any file (e.g. the x86-64-v3 build) is skipped while the x86-64-v3 repository is behind; a release that repository skipped (it already has a newer kernel) gets kernel and NVIDIA ebuilds with the generic build for `USE=x86-64-v3`, and the next release goes back to the x86-64-v3 repository; `--prune` checks each ebuild's own `V3_REPO` |
 | Pruning | Removes versions the mirror no longer has; never removes the newest ebuild, even when the new release is incomplete and the old one is gone; removes nothing on a mirror error |
 
 The tests run `main()` against a temporary copy of the overlay's packages, so they also check the real ebuild files.
