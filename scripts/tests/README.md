@@ -52,6 +52,7 @@ Offline unit tests for `scripts/bump.py`. A fake mirror stands in for `mirror.ca
 | Mirror answers | A file counts as present only for a real download. 404, 410 and the HTML page the mirror sends for missing files count as gone. 403, 5xx and network errors stop the run |
 | Bumping | A new release copies the newest ebuild and updates the NVIDIA driver versions; older ebuilds stay; nothing changes when up to date or with `--dry-run`; a release missing any file (e.g. the x86-64-v3 build) is skipped while the x86-64-v3 repository is behind; a release that repository skipped (it already has a newer kernel) gets kernel and NVIDIA ebuilds with the generic build for `USE=x86-64-v3`, and the next release goes back to the x86-64-v3 repository; `--prune` checks each ebuild's own `V3_REPO` |
 | Pruning | Removes versions the mirror no longer has; never removes the newest ebuild, even when the new release is incomplete and the old one is gone; removes nothing on a mirror error |
+| Health checks | A package whose newest ebuild's files are gone, a release still incomplete more than `STUCK_DAYS` after its build date (including a dropped NVIDIA variant), and a package missing from the repository database are reported as problems, and the script exits with status 3; a new release replacing a gone one, a recently built incomplete release and a `--dry-run` that would add a release report nothing |
 
 The tests run `main()` against a temporary copy of the overlay's packages, so they also check the real ebuild files.
 
@@ -137,6 +138,12 @@ Before it opens a pull request, the bump workflow:
 2. Generates the Manifests in a Gentoo container and refuses any downloaded file that isn't zstd data. The mirror answers 200 with an HTML page for files it doesn't have.
 3. Runs `verify_signatures.sh`, `test_bump.py` and pkgcheck on the result.
 4. After opening or updating the pull request, starts CI on it. GitHub doesn't start CI by itself for pull requests opened by a workflow, and the branch rules for main need CI's checks before merging.
+5. Fails the run if `bump.py` found a problem (exit status 3), after the pull request steps, so a complete release still gets its pull request:
+   - **No installable version:** a package's newest ebuild has files the mirror no longer serves. Portage picks the newest version, so the package can't be installed.
+   - **Stuck release:** a release still incomplete on the mirror more than `STUCK_DAYS` (3) days after CachyOS built it, from the build date in the repository database. Its files are probably never coming, for example because a repository skipped the release or CachyOS dropped or renamed an NVIDIA variant.
+   - **Missing package:** a package isn't in CachyOS's repository database any more.
+
+   Each problem is shown as an error annotation on the run, and GitHub emails failed scheduled runs. Until 2026-12-10 these only showed in the log, and the overlay was left with no installable kernel for days while every run passed.
 
 Started by hand with **verify**, it also re-downloads the files of every ebuild and fails if a Manifest no longer matches. This catches files CachyOS replaced or removed. On 2026-12-04, the first verify run found the generic 7.3.7-2 packages already gone from the mirror.
 
