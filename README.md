@@ -56,6 +56,7 @@ emerge --depclean           # removes the previous EAC kernel
 | [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.10 | `cachyos-eac`: sets up and checks the EAC boot entry |
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | 4.20.5-r100 | Gentoo's Xfce settings with a "Mirror of" option: mirror some displays, extend the others |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | 1.1-r100 | Gentoo's OpenRGB Effects plugin with the Sequence effect's one-frame flash fixed |
+| [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | 7.3.8-r100 | Gentoo's kernel sources with the amdgpu fix for cursor stutter on two or more displays (accepted upstream) |
 
 ## Guides
 
@@ -85,6 +86,15 @@ Each group of packages has its own CI and bump workflows, which run only when it
 - **When something is wrong:** as for xfce4-settings, a patch that doesn't apply, a release that already has the fix, or a Gentoo patch that no longer applies gives a draft pull request and a failed run. Details: [Following Gentoo](app-misc/openrgb-plugin-effects/README.md#following-gentoo).
 - **By hand:** `scripts/openrgb_plugin_effects_bump.py [--gentoo DIR] [--dry-run]`, then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis app-misc/openrgb-plugin-effects`.
 - **Tests** ([openrgb-plugin-effects CI](.github/workflows/openrgb-plugin-effects-ci.yml), on pushes and pull requests that change the package, its scripts or its tests): `python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bump.py`, shellcheck and pkgcheck. Pull requests also run `scripts/tests/test_openrgb_plugin_effects.sh` in a Gentoo container: it checks the ebuild and `files/` against Gentoo's, builds the plugin and checks it was built from the fixed source.
+
+### gentoo-sources
+
+- **Following Gentoo:** a [daily workflow](.github/workflows/gentoo-sources-bump.yml) runs `scripts/gentoo_sources_bump.py` in Gentoo's stage3 container. It follows Gentoo's newest `gentoo-sources` keyworded for amd64, stable or `~amd64`, since Gentoo's 7.x kernels are `~amd64` only. For a new kernel version, Portage prepares Gentoo's own ebuild (kernel tarball plus genpatches) and the patch is tried on that tree. Each pull request updates the version in the package table above and in the package README, and starts the [gentoo-sources CI](.github/workflows/gentoo-sources-ci.yml). Nothing is merged automatically.
+- **When something is wrong:** a patch that doesn't apply, a kernel that already has the fix, or an ebuild Portage can't prepare gives a draft pull request and a failed run. Details: [Following Gentoo](sys-kernel/gentoo-sources/README.md#following-gentoo).
+- **By hand:** `scripts/gentoo_sources_bump.py [--gentoo DIR] [--dry-run]` as root on Gentoo (a new version needs `ebuild … prepare`), then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis sys-kernel/gentoo-sources`.
+- **Tests** ([gentoo-sources CI](.github/workflows/gentoo-sources-ci.yml), on pushes and pull requests that change the package, its scripts or its tests): `python3 -m unittest discover -s scripts/tests -p test_gentoo_sources_bump.py`, shellcheck and pkgcheck. Pull requests also run `scripts/tests/test_gentoo_sources.sh` in a Gentoo container: it checks the ebuild against Gentoo's, installs the sources, checks the fix is in the installed tree and compiles the amdgpu driver from it.
+
+To add a package of this kind, see [AGENTS.md](AGENTS.md#adding-a-patched-gentoo-package).
 
 What each test covers and how to run them: [scripts/tests/README.md](scripts/tests/README.md).
 

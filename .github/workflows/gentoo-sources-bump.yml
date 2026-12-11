@@ -1,0 +1,193 @@
+name: Bump gentoo-sources
+
+# Compares the overlay's sys-kernel/gentoo-sources with Gentoo's newest
+# ebuild keyworded for amd64 (stable or ~amd64) once a day. When Gentoo has a
+# new version or changed its ebuild, updates the overlay's ebuild, patch and
+# docs, regenerates the Manifest and metadata cache, and opens (or updates) a
+# pull request. When the patch no longer applies, or the kernel already has
+# the fix, the pull request is a draft and the run fails. Nothing is merged
+# automatically.
+
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gentoo-sources-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Look for a new Gentoo ebuild
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      pull-requests: write
+      # Starts CI on the pull request (see the last steps)
+      actions: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Gentoo repository
+        run: git clone --depth 1 https://github.com/gentoo-mirror/gentoo.git "$RUNNER_TEMP/gentoo"
+
+      # Runs in Gentoo's container: for a new kernel version the script has
+      # Portage prepare Gentoo's ebuild (kernel tarball plus genpatches) and
+      # tries the patch on that tree. The downloads land in distfiles, where
+      # the Manifest step finds them.
+      #
+      # Exit status 3: the overlay needs attention (the patch doesn't apply,
+      # the kernel has the fix, no amd64 ebuild, a docs line missing). The rest
+      # of the job still runs, so the pull request shows what to fix; the last
+      # step then fails the run.
+      - name: Run gentoo_sources_bump.py (Gentoo container)
+        id: bump
+        run: |
+          # Steps run with bash -e and no pipefail: without it the pipeline's
+          # status would be tee's, and exit status 3 would never be seen
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/distfiles" "$RUNNER_TEMP/out"
+          rc=0
+          docker run --rm \
+            -v "$PWD:/overlay" \
+            -v "$RUNNER_TEMP/gentoo:/var/db/repos/gentoo:ro" \
+            -v "$RUNNER_TEMP/distfiles:/distfiles" \
+            -v "$RUNNER_TEMP/out:/out" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            docker.io/gentoo/stage3:latest \
+            bash -c '
+              export FEATURES="-sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox" DISTDIR=/distfiles
+              rc=0
+              python3 /overlay/scripts/gentoo_sources_bump.py --gentoo /var/db/repos/gentoo \
+                --summary /out/summary.md || rc=$?
+              chown -R "$HOST_UID:$HOST_GID" /overlay /distfiles /out
+              exit "$rc"
+            ' | tee "$RUNNER_TEMP/bump.log" || rc=$?
+          cp "$RUNNER_TEMP/out/summary.md" "$RUNNER_TEMP/summary.md" 2>/dev/null || true
+          if [ "$rc" = 3 ]; then
+            echo "problems=true" >> "$GITHUB_OUTPUT"
+          elif [ "$rc" != 0 ]; then
+            exit "$rc"
+          fi
+
+      - name: Changes
+        id: changes
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ -d sys-kernel/gentoo-sources ]; then
+            echo "package=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "package=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Manifest and metadata cache (Gentoo container)
+        if: steps.changes.outputs.changed == 'true' && steps.changes.outputs.package == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/distfiles"
+          docker run --rm \
+            -v "$PWD:/overlay" \
+            -v "$RUNNER_TEMP/gentoo:/var/db/repos/gentoo:ro" \
+            -v "$RUNNER_TEMP/distfiles:/distfiles" \
+            -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
+            docker.io/gentoo/stage3:latest \
+            bash /overlay/scripts/ci-manifest.sh sys-kernel/gentoo-sources
+
+      # When the bump already found a problem (e.g. the patch needs porting),
+      # these may fail too; the draft pull request is still opened, and the
+      # last step fails the run
+      - name: Script tests
+        continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}
+        if: steps.changes.outputs.changed == 'true' && steps.changes.outputs.package == 'true'
+        run: python3 -m unittest discover -s scripts/tests -p test_gentoo_sources_bump.py
+
+      - name: The ebuild is Gentoo's plus the patch
+        continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}
+        if: steps.changes.outputs.changed == 'true' && steps.changes.outputs.package == 'true'
+        run: GENTOO="$RUNNER_TEMP/gentoo" bash scripts/tests/test_gentoo_sources.sh drift
+
+      - name: pkgcheck (overriding Gentoo's package allowed)
+        continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}
+        if: steps.changes.outputs.changed == 'true' && steps.changes.outputs.package == 'true'
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: -k=-MasterPackageClobbered sys-kernel/gentoo-sources
+
+      - name: Pull request text
+        if: steps.changes.outputs.changed == 'true'
+        id: text
+        run: |
+          new=$(grep -oE 'new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | tail -n1)
+          if [ "${{ steps.changes.outputs.package }}" != true ]; then
+            title="Remove gentoo-sources: the kernel has the amdgpu cursor idle fix"
+          elif [ -n "$new" ]; then
+            title="Bump gentoo-sources to $new"
+          else
+            title="Update gentoo-sources to match Gentoo's ebuild"
+          fi
+          {
+            echo "title=$title"
+            echo "body<<EOF"
+            if [ "${{ steps.bump.outputs.problems }}" = true ]; then
+              echo "**Draft: needs attention before merging** (see below)."
+              echo
+            fi
+            echo "Gentoo's newest amd64 \`sys-kernel/gentoo-sources\` ebuild changed."
+            echo
+            cat "$RUNNER_TEMP/summary.md"
+            echo
+            echo "The versions in the README's package table and the package README are updated to match."
+            echo
+            echo "<details><summary>gentoo_sources_bump.py output</summary>"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/bump.log"
+            echo '```'
+            echo
+            echo "</details>"
+            echo
+            if [ "${{ steps.changes.outputs.package }}" = true ]; then
+              echo "Passed before this pull request was opened: the patch applied with no fuzz to the tree Portage prepared from Gentoo's ebuild, Manifest generated from the downloaded files, the ebuild matches Gentoo's apart from KEYWORDS and PATCHES, pkgcheck and the script tests. The gentoo-sources CI installs it and compiles the amdgpu driver on this pull request."
+              echo
+              echo "Before merging: install it, build your kernel from it and check that the cursor moves smoothly with two displays."
+            else
+              echo "Before merging: remove the gentoo-sources CI and bump workflows, its scripts and tests, and the docs that mention it."
+            fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open or update the pull request
+        if: steps.changes.outputs.changed == 'true'
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: bump/gentoo-sources
+          delete-branch: true
+          draft: ${{ steps.bump.outputs.problems == 'true' }}
+          commit-message: ${{ steps.text.outputs.title }}
+          title: ${{ steps.text.outputs.title }}
+          body: ${{ steps.text.outputs.body }}
+
+      # GitHub doesn't start workflows for pull requests opened with the
+      # workflow's own token, but it does allow starting one by hand.
+      - name: Run CI on the pull request
+        if: steps.changes.outputs.package == 'true' && (steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run gentoo-sources-ci.yml --ref bump/gentoo-sources -R "$GITHUB_REPOSITORY"
+
+      # GitHub emails a failed scheduled run to whoever last changed the cron
+      # schedule (the repository owner here), so a patch that needs porting
+      # doesn't sit unnoticed behind a green run.
+      - name: Fail on problems gentoo_sources_bump.py found
+        if: steps.bump.outputs.problems == 'true'
+        run: |
+          grep '^problem: ' "$RUNNER_TEMP/bump.log" | sed 's/^problem: /::error::/'
+          exit 1

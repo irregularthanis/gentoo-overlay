@@ -1,0 +1,113 @@
+name: gentoo-sources CI
+
+# Tests, pkgcheck, and an install and amdgpu compile of sys-kernel/gentoo-sources,
+# Gentoo's ebuild plus the amdgpu cursor idle fix. Runs when the package, its
+# scripts or its workflows change; the bump workflow also starts it on its
+# pull request.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sys-kernel/gentoo-sources/**"
+      - "metadata/md5-cache/sys-kernel/gentoo-sources-*"
+      - "metadata/layout.conf"
+      - "profiles/**"
+      - "scripts/gentoo_sources_bump.py"
+      - "scripts/ci-manifest.sh"
+      - "scripts/tests/test_gentoo_sources.sh"
+      - "scripts/tests/test_gentoo_sources_bump.py"
+      - ".github/workflows/gentoo-sources-*.yml"
+  pull_request:
+    paths:
+      - "sys-kernel/gentoo-sources/**"
+      - "metadata/md5-cache/sys-kernel/gentoo-sources-*"
+      - "metadata/layout.conf"
+      - "profiles/**"
+      - "scripts/gentoo_sources_bump.py"
+      - "scripts/ci-manifest.sh"
+      - "scripts/tests/test_gentoo_sources.sh"
+      - "scripts/tests/test_gentoo_sources_bump.py"
+      - ".github/workflows/gentoo-sources-*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Scripts and tool tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patch shellcheck
+
+      - name: gentoo_sources_bump.py unit tests
+        run: python3 -m unittest discover -s scripts/tests -p test_gentoo_sources_bump.py -v
+
+      - name: shellcheck
+        run: shellcheck scripts/tests/test_gentoo_sources.sh
+
+  pkgcheck:
+    name: pkgcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # gentoo-sources shares its name with Gentoo's package on purpose (a
+      # patched copy of Gentoo's ebuild), which pkgcheck reports as an error;
+      # every other check applies
+      - name: pkgcheck (overriding Gentoo's package allowed)
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: -k=-MasterPackageClobbered sys-kernel/gentoo-sources
+
+  build:
+    name: Install and compile
+    # Installs the sources and compiles the amdgpu driver, so only for pull
+    # requests and manual runs
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # The whole job runs in Gentoo's official stage3 image
+    container:
+      image: docker.io/gentoo/stage3:latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      T: scripts/tests/test_gentoo_sources.sh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Gentoo repository
+        run: emerge-webrsync --quiet
+
+      - name: Set up Portage
+        id: setup
+        run: bash "$T" setup
+
+      - name: The ebuild is Gentoo's plus the patch
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" drift
+
+      - name: emerge picks the overlay's version
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" resolve
+
+      - name: Install
+        id: install
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" install
+
+      - name: Check the installed tree has the fix
+        if: "!cancelled() && steps.install.outcome == 'success'"
+        run: bash "$T" check-installed
+
+      - name: Compile the amdgpu driver
+        if: "!cancelled() && steps.install.outcome == 'success'"
+        run: bash "$T" compile

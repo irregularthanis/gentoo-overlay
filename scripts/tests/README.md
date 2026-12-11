@@ -13,6 +13,9 @@
 - [openrgb-plugin-effects](#openrgb-plugin-effects)
   - [test_openrgb_plugin_effects_bump.py](#test_openrgb_plugin_effects_bumppy)
   - [test_openrgb_plugin_effects.sh](#test_openrgb_plugin_effectssh)
+- [gentoo-sources](#gentoo-sources)
+  - [test_gentoo_sources_bump.py](#test_gentoo_sources_bumppy)
+  - [test_gentoo_sources.sh](#test_gentoo_sourcessh)
 - [Workflows](#workflows)
   - [test_workflows.py](#test_workflowspy)
 - [pkgcheck exceptions](#pkgcheck-exceptions)
@@ -21,7 +24,7 @@
 The tests are grouped like the packages, and each group has its own CI workflow that runs only when that group's files change.
 
 - **CachyOS EAC packages.** The tests cover the two pieces of code that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed.
-- **xfce4-settings** and **openrgb-plugin-effects.** Each has its own bump script, which keeps the overlay's copy of Gentoo's ebuild and its patch current, and a build test that checks the result still matches Gentoo's ebuild and builds.
+- **xfce4-settings**, **openrgb-plugin-effects** and **gentoo-sources.** Each has its own bump script, which keeps the overlay's copy of Gentoo's ebuild and its patch current, and a build test that checks the result still matches Gentoo's ebuild and builds.
 
 The ebuilds themselves are checked by pkgcheck. The workflows are checked by `test_workflows.py`, in their own [Workflows CI](../../.github/workflows/workflows-ci.yml).
 
@@ -60,6 +63,18 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | shellcheck (`test_openrgb_plugin_effects.sh`) | ✅ | |
 | pkgcheck (overriding Gentoo's package allowed, see below) | ✅ | ✅ |
 
+**gentoo-sources**
+
+| Check | [gentoo-sources CI](../../.github/workflows/gentoo-sources-ci.yml) (pushes and pull requests that change it) | [gentoo-sources bump](../../.github/workflows/gentoo-sources-bump.yml) (daily, before opening a pull request) |
+|---|---|---|
+| `test_gentoo_sources_bump.py` | ✅ | ✅ |
+| The patch applies with no fuzz to the tree Portage prepares from Gentoo's new ebuild | | ✅ (new kernel versions) |
+| `test_gentoo_sources.sh drift` (the ebuild is Gentoo's plus the patch) | ✅ pull requests and manual runs | ✅ |
+| `test_gentoo_sources.sh` install (emerge picks it, install, the fix in the installed tree) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
+| `test_gentoo_sources.sh compile` (the amdgpu driver compiles, no warning in the patched file) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
+| shellcheck (`test_gentoo_sources.sh`) | ✅ | |
+| pkgcheck (overriding Gentoo's package allowed, see below) | ✅ | ✅ |
+
 ## Running them locally
 
 From the repository root:
@@ -80,17 +95,22 @@ python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bum
 scripts/tests/test_openrgb_plugin_effects.sh drift
 shellcheck scripts/tests/test_openrgb_plugin_effects.sh
 
+# gentoo-sources
+python3 -m unittest discover -s scripts/tests -p test_gentoo_sources_bump.py -v
+scripts/tests/test_gentoo_sources.sh drift
+shellcheck scripts/tests/test_gentoo_sources.sh
+
 # Workflows
 python3 -m unittest discover -s scripts/tests -p test_workflows.py -v
 
 pkgcheck scan
 ```
 
-`pkgcheck scan` reports `MasterPackageClobbered` for `xfce-base/xfce4-settings` and `app-misc/openrgb-plugin-effects`, which is expected (see [pkgcheck exceptions](#pkgcheck-exceptions)).
+`pkgcheck scan` reports `MasterPackageClobbered` for `xfce-base/xfce4-settings`, `app-misc/openrgb-plugin-effects` and `sys-kernel/gentoo-sources`, which is expected (see [pkgcheck exceptions](#pkgcheck-exceptions)).
 
-- `test_bump.py`, `test_xfce4_settings_bump.py` and `test_openrgb_plugin_effects_bump.py` need only Python 3 (and `patch` for the last two) and run offline. The zstd test also uses the `zstd` command and is skipped without it.
+- `test_bump.py`, `test_xfce4_settings_bump.py`, `test_openrgb_plugin_effects_bump.py` and `test_gentoo_sources_bump.py` need only Python 3 (and `patch` for the last three) and run offline. The zstd test also uses the `zstd` command and is skipped without it.
 - `test_cachyos_eac.sh` needs `openssl`, `sbsigntools` (`sbsign`, `sbverify`, `sbattach`), `curl`, `tar` with zstd support and `python3`. It downloads CachyOS's signed systemd-boot and the CA package (about 200 KB). Without the signature tools, it skips the signature tests and says so.
-- `test_install.sh`, `test_xfce4_settings.sh` and `test_openrgb_plugin_effects.sh` need root on a Gentoo system you can throw away; see below. Their `drift` phase is the exception: it only reads files and runs anywhere with Gentoo's repository (`GENTOO`, default `/var/db/repos/gentoo`).
+- `test_install.sh`, `test_xfce4_settings.sh`, `test_openrgb_plugin_effects.sh` and `test_gentoo_sources.sh` need root on a Gentoo system you can throw away; see below. Their `drift` phase is the exception: it only reads files and runs anywhere with Gentoo's repository (`GENTOO`, default `/var/db/repos/gentoo`).
 - Nothing else needs root. Nothing touches `/boot`, the ESP, EFI variables or `/etc`.
 
 ## test_bump.py
@@ -273,6 +293,43 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
   bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_openrgb_plugin_effects.sh all'
 ```
 
+## gentoo-sources
+
+### test_gentoo_sources_bump.py
+
+Offline unit tests for `scripts/gentoo_sources_bump.py`, built like `test_openrgb_plugin_effects_bump.py`: a temporary overlay with the real package and README and a fake Gentoo repository made from the real ebuild. Instead of Portage preparing a kernel tree, a stand-in returns a made-up tree that holds only `amdgpu_dm_ism.c`. The overlay's patch is a small stand-in.
+
+| Area | What is checked |
+|---|---|
+| Versions | Version order and the revision + 100 mapping |
+| The committed package | The script turns Gentoo's ebuild into exactly the committed ebuild, with `PATCHES+=` after `inherit` and before `src_prepare`, which calls `kernel-2_src_prepare`; the patch is named for the version, says so in its header, touches only `amdgpu_dm_ism.c` and names the upstream commit, issue and review; it is the upstream change (the `HYSTERESIS_BUSY` case, 17 added lines, nothing removed, without the pre-review guard); the docs carry the committed version and the upstream references |
+| Placing the patch | After a Gentoo `PATCHES` list if there is one; a second Gentoo `PATCHES=` list is refused; any `KEYWORDS` becomes `~amd64` |
+| Following Gentoo | Up to date: nothing changes and nothing is prepared. A newer `~amd64` ebuild is followed (Gentoo's 7.x kernels are `~amd64` only); one without amd64 is ignored. Gentoo changing its ebuild in place updates the overlay's ebuild and keeps the docs. A new revision: new ebuild, same patch, nothing prepared, docs updated, the old metadata cache entry removed and other packages' entries kept |
+| New versions | Gentoo's own ebuild is prepared; a patch applying with an offset is written again so it applies with none, under the new name and header; a new kernel series is followed the same way. A patch that doesn't apply, or a kernel without the file: status 3 and the patch's output in the summary. Portage failing to prepare: status 3, nothing changed, its output in the summary. A kernel that already has the fix: status 3, the package, its cache entries and its table row removed |
+| Problems | No amd64 ebuild and an ebuild older than the overlay's base give status 3 and change nothing; a missing docs line gives status 3; `--dry-run` changes nothing |
+
+### test_gentoo_sources.sh
+
+Installs [`sys-kernel/gentoo-sources`](../../sys-kernel/gentoo-sources/README.md) in Gentoo's `gentoo/stage3` container and compiles the amdgpu driver from it. The **Install and compile** job of the gentoo-sources CI runs it on pull requests and manual runs; the bump workflow runs the drift phase before opening its pull request.
+
+| Step | What is checked |
+|---|---|
+| Set up Portage | The overlay, `~amd64` for it, prebuilt packages, and `bc`, `flex`, `bison` and `elfutils` for the kernel build |
+| The ebuild is Gentoo's plus the patch (`drift`) | Gentoo's ebuild without its `KEYWORDS` line is the overlay's ebuild without its `KEYWORDS` line and its `# Overlay:` comment and `PATCHES+=` block; the overlay's `files/` has Gentoo's files (none today) and the patch |
+| emerge picks the overlay's version (`resolve`) | `emerge --pretend` resolves the package to the overlay's version, `::irregularthanis` |
+| Install (`install`) | `emerge` installs it, and the log shows the patch being applied |
+| Check the installed tree (`check-installed`) | The installed package comes from the overlay; the tree is `/usr/src/linux-<version>-gentoo-r100` and its `EXTRAVERSION` carries the revision; the package owns `amdgpu_dm_ism.c`, which has the `HYSTERESIS_BUSY` case that disallows idle when a cursor update starts in `HYSTERESIS_WAITING` |
+| Compile (`compile`) | `defconfig` plus `DRM_AMDGPU=m` and `DRM_AMD_DC=y`, built out of tree in `BUILD_DIR`; the amdgpu driver's directory compiles, `amdgpu_dm_ism.o` is built, and the compiler printed no warning or error for `amdgpu_dm_ism.c` |
+
+It doesn't boot the kernel or run the driver; that needs the GPU. See the [package README](../../sys-kernel/gentoo-sources/README.md#tests) for how the fix was checked.
+
+To run it by hand, use a container you delete afterwards (it downloads about 165 MB and compiles amdgpu):
+
+```sh
+docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
+  bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_gentoo_sources.sh all'
+```
+
 ## Workflows
 
 ### test_workflows.py
@@ -290,7 +347,7 @@ The CachyOS EAC workflows run pkgcheck twice. The first run covers their package
 
 **The NVIDIA package.** The second run covers it with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
 
-**`xfce4-settings` and `openrgb-plugin-effects`.** Their workflows run pkgcheck on them with `MasterPackageClobbered` turned off. That check reports an overlay package with the same name as a Gentoo package, which is what this package is for: a patched copy of Gentoo's ebuild that replaces it. Every other check applies.
+**`xfce4-settings`, `openrgb-plugin-effects` and `gentoo-sources`.** Their workflows run pkgcheck on them with `MasterPackageClobbered` turned off. That check reports an overlay package with the same name as a Gentoo package, which is what these packages are for: patched copies of Gentoo's ebuilds that take precedence over Gentoo's. Every other check applies.
 
 ## Adding tests
 
