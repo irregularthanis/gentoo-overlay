@@ -102,6 +102,6 @@ jobs:
         if: "!cancelled() && steps.setup.outcome == 'success'"
         run: bash "$T" build
 
-      - name: Check the installed dialog
+      - name: Check the installed plugin
         if: "!cancelled() && steps.build.outcome == 'success'"
         run: bash "$T" check-installed
