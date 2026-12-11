@@ -1,0 +1,30 @@
+name: Workflows CI
+
+# Checks the workflows themselves, for every package group: steps that record
+# a script's exit status through a pipe must set pipefail. Runs when a
+# workflow or this test changes.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "scripts/tests/test_workflows.py"
+  pull_request:
+    paths:
+      - ".github/workflows/**"
+      - "scripts/tests/test_workflows.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    name: Workflow checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: test_workflows.py
+        run: python3 -m unittest discover -s scripts/tests -p test_workflows.py -v

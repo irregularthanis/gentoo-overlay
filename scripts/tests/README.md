@@ -13,6 +13,8 @@
 - [openrgb-plugin-effects](#openrgb-plugin-effects)
   - [test_openrgb_plugin_effects_bump.py](#test_openrgb_plugin_effects_bumppy)
   - [test_openrgb_plugin_effects.sh](#test_openrgb_plugin_effectssh)
+- [Workflows](#workflows)
+  - [test_workflows.py](#test_workflowspy)
 - [pkgcheck exceptions](#pkgcheck-exceptions)
 - [Adding tests](#adding-tests)
 
@@ -21,7 +23,7 @@ The tests are grouped like the packages, and each group has its own CI workflow 
 - **CachyOS EAC packages.** The tests cover the two pieces of code that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed.
 - **xfce4-settings** and **openrgb-plugin-effects.** Each has its own bump script, which keeps the overlay's copy of Gentoo's ebuild and its patch current, and a build test that checks the result still matches Gentoo's ebuild and builds.
 
-The ebuilds themselves are checked by pkgcheck.
+The ebuilds themselves are checked by pkgcheck. The workflows are checked by `test_workflows.py`, in their own [Workflows CI](../../.github/workflows/workflows-ci.yml).
 
 ## What runs where
 
@@ -77,6 +79,9 @@ shellcheck scripts/tests/test_xfce4_settings.sh
 python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bump.py -v
 scripts/tests/test_openrgb_plugin_effects.sh drift
 shellcheck scripts/tests/test_openrgb_plugin_effects.sh
+
+# Workflows
+python3 -m unittest discover -s scripts/tests -p test_workflows.py -v
 
 pkgcheck scan
 ```
@@ -267,6 +272,17 @@ To run it by hand, use a container you delete afterwards:
 docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
   bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_openrgb_plugin_effects.sh all'
 ```
+
+## Workflows
+
+### test_workflows.py
+
+Offline checks of the workflow files, run by the [Workflows CI](../../.github/workflows/workflows-ci.yml) when any workflow changes.
+
+| Area | What is checked |
+|---|---|
+| Exit status through a pipe | GitHub runs a step without its own `shell:` as `bash -e`, with no pipefail. A step that pipes a script into `tee` and records `rc=$?` must set `set -o pipefail`, or it records `tee`'s status instead of the script's. Workflows whose jobs set `shell: bash` (which adds pipefail) are exempt |
+| Bump workflows | Every `*-bump.yml` has one script step that records its status, and it sets pipefail, so exit status 3 opens a draft pull request and fails the run |
 
 ## pkgcheck exceptions
 
