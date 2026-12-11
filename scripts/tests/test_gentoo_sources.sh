@@ -144,7 +144,10 @@ phase_resolve() {
 	local out
 	out=$(emerge --pretend --verbose --oneshot "$CP" 2>&1) || { echo "$out"; t_fail "emerge --pretend $CP failed"; finish; }
 	echo "$out" | grep -F "$CP-" || true
-	t_check "emerge picks $CP-$PVR::irregularthanis" grep -qF "$CP-$PVR::irregularthanis" <<< "$out"
+	# Each gentoo-sources version is its own slot, which emerge prints between
+	# the version and the repository: gentoo-sources-7.3.8-r100:7.3.8-r100::irregularthanis
+	t_check "emerge picks $CP-$PVR::irregularthanis" \
+		grep -qE "${CP//./\\.}-${PVR//./\\.}(:[^: ]+)?::irregularthanis( |$)" <<< "$out"
 	finish
 }
 
