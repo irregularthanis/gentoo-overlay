@@ -51,6 +51,9 @@ jobs:
       - name: Run bump.py
         id: bump
         run: |
+          # Steps run with bash -e and no pipefail: without it the pipeline's
+          # status would be tee's, and exit status 3 would never be seen
+          set -o pipefail
           rc=0
           python3 scripts/bump.py --prune --summary "$RUNNER_TEMP/summary.md" | tee "$RUNNER_TEMP/bump.log" || rc=$?
           if [ "$rc" = 3 ]; then
