@@ -1,0 +1,54 @@
+Fix Sequence one-frame flash of the previous color
+
+After the Sequence effect has run for a while, the last frame of every fade
+can show the previous color, which looks like the LEDs blinking off. The
+fade's progress was split with std::modf on a float: once progress grew
+large, the float overload rounded the last fade frame up to the next
+integer, so the color index moved on one frame early while the fade still
+pointed at the old color.
+
+Split progress in double precision and derive the color index from the
+same whole part, and keep progress within one pass over the colors so it
+never grows large.
+
+https://gitlab.com/OpenRGBDevelopers/OpenRGBEffectsPlugin/-/merge_requests/364
+
+Against openrgb-plugin-effects 1.1.
+
+diff --git a/Effects/Sequence/Sequence.cpp b/Effects/Sequence/Sequence.cpp
+index 54a5033..f6c6a79 100644
+--- a/Effects/Sequence/Sequence.cpp
++++ b/Effects/Sequence/Sequence.cpp
+@@ -55,10 +55,16 @@ void Sequence::StepEffect(std::vector<ControllerZone*> controller_zones)
+ {
+     std::vector<RGBColor> colors = ui->colorsPicker->Colors();
+     unsigned int colors_count = colors.size();
+-    unsigned int current_color_index = ((int)ceil(progress)) % colors_count;
++    /*-----------------------------------------------------*\
++    | Split progress in double precision. A float whole     |
++    | picked the float modf overload, so late in a long run |
++    | the last fade frame rounded up to the next integer    |
++    | and showed the previous color for one frame.          |
++    \*-----------------------------------------------------*/
++    double whole;
++    double frac = std::modf(progress, &whole);
+ 
+-    float whole;
+-    float frac = std::modf(progress, &whole);
++    unsigned int current_color_index = ((unsigned int)whole + 1) % colors_count;
+ 
+     float fade_mult;
+ 
+@@ -82,6 +88,12 @@ void Sequence::StepEffect(std::vector<ControllerZone*> controller_zones)
+     }
+ 
+     progress += fade_mult * 0.1 * (float) Speed / (float) FPS;
++
++    /*-----------------------------------------------------*\
++    | Keep progress small; only its position within one     |
++    | pass over the colors matters                          |
++    \*-----------------------------------------------------*/
++    progress = std::fmod(progress, (double)colors_count);
+ }
+ 
+ 

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>evil.arthanis@gmail.com</email>
+		<name>irregularthanis</name>
+	</maintainer>
+	<longdescription>
+		Gentoo's openrgb-plugin-effects with one patch: the Sequence effect
+		no longer shows the previous color for one frame at the end of a fade.
+	</longdescription>
+	<upstream>
+		<remote-id type="gitlab">OpenRGBDevelopers/OpenRGBEffectsPlugin</remote-id>
+		<remote-id type="codeberg">OpenRGB/OpenRGBEffectsPlugin</remote-id>
+	</upstream>
+</pkgmetadata>

@@ -55,6 +55,7 @@ emerge --depclean           # removes the previous EAC kernel
 | [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.7_p3 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
 | [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.10 | `cachyos-eac`: sets up and checks the EAC boot entry |
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | 4.20.5-r100 | Gentoo's Xfce settings with a "Mirror of" option: mirror some displays, extend the others |
+| [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | 1.1-r100 | Gentoo's OpenRGB Effects plugin with the Sequence effect's one-frame flash fixed |
 
 ## Guides
 
@@ -77,6 +78,13 @@ Each group of packages has its own CI and bump workflows, which run only when it
 - **When something is wrong:** if the patch doesn't apply to a new version, or Xfce's release already has the change, the pull request is a draft and the run fails, so GitHub emails it. Details: [Following Gentoo](xfce-base/xfce4-settings/README.md#following-gentoo).
 - **By hand:** `scripts/xfce4_settings_bump.py [--gentoo DIR] [--dry-run]` (default `/var/db/repos/gentoo`). Then run `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis xfce-base/xfce4-settings`.
 - **Tests** ([xfce4-settings CI](.github/workflows/xfce4-settings-ci.yml), on pushes and pull requests that change the package, its scripts or its tests): `python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py` (the bump script, offline), shellcheck and pkgcheck. Pull requests also run `scripts/tests/test_xfce4_settings.sh` in a Gentoo container: it checks the ebuild against Gentoo's, builds the package and checks the patched dialog.
+
+### openrgb-plugin-effects
+
+- **Following Gentoo:** a [daily workflow](.github/workflows/openrgb-plugin-effects-bump.yml) runs `scripts/openrgb_plugin_effects_bump.py` against Gentoo's repository, the same way as for xfce4-settings. Gentoo's ebuild applies patches from its `files/`, so the overlay keeps copies of those and the workflow keeps them in sync. For a new release the patch is tried after Gentoo's patches, as Portage applies them. Each pull request updates the version in the package table above and in the package README, and starts the [openrgb-plugin-effects CI](.github/workflows/openrgb-plugin-effects-ci.yml). Nothing is merged automatically.
+- **When something is wrong:** as for xfce4-settings, a patch that doesn't apply, a release that already has the fix, or a Gentoo patch that no longer applies gives a draft pull request and a failed run. Details: [Following Gentoo](app-misc/openrgb-plugin-effects/README.md#following-gentoo).
+- **By hand:** `scripts/openrgb_plugin_effects_bump.py [--gentoo DIR] [--dry-run]`, then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis app-misc/openrgb-plugin-effects`.
+- **Tests** ([openrgb-plugin-effects CI](.github/workflows/openrgb-plugin-effects-ci.yml), on pushes and pull requests that change the package, its scripts or its tests): `python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bump.py`, shellcheck and pkgcheck. Pull requests also run `scripts/tests/test_openrgb_plugin_effects.sh` in a Gentoo container: it checks the ebuild and `files/` against Gentoo's, builds the plugin and checks it was built from the fixed source.
 
 What each test covers and how to run them: [scripts/tests/README.md](scripts/tests/README.md).
 
