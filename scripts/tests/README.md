@@ -6,15 +6,17 @@
 - [test_cachyos_eac.sh](#test_cachyos_eacsh)
 - [test_install.sh](#test_installsh)
 - [verify_signatures.sh](#verify_signaturessh)
-- [Checks in the bump workflow](#checks-in-the-bump-workflow)
+- [Checks in the CachyOS bump workflow](#checks-in-the-cachyos-bump-workflow)
 - [pkgcheck and the NVIDIA package](#pkgcheck-and-the-nvidia-package)
 - [Adding tests](#adding-tests)
 
-The tests cover the two pieces of code in this overlay that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed. The ebuilds themselves are checked by pkgcheck.
+The tests are grouped like the packages, and each group has its own CI workflow that runs only when that group's files change. For the CachyOS EAC packages, the tests cover the two pieces of code that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed. The ebuilds themselves are checked by pkgcheck.
 
 ## What runs where
 
-| Check | [CI](../../.github/workflows/ci.yml) (every push and pull request) | [Bump workflow](../../.github/workflows/bump.yml) (daily, before opening a pull request) |
+**CachyOS EAC packages**
+
+| Check | [CachyOS EAC CI](../../.github/workflows/cachyos-eac-ci.yml) (pushes and pull requests that change them) | [CachyOS EAC bump](../../.github/workflows/cachyos-eac-bump.yml) (daily, before opening a pull request) |
 |---|---|---|
 | `test_bump.py` | ✅ | ✅ |
 | `test_cachyos_eac.sh` | ✅ | |
@@ -30,9 +32,10 @@ The tests cover the two pieces of code in this overlay that can do damage if the
 From the repository root:
 
 ```sh
-python3 -m unittest discover -s scripts/tests -v
+# CachyOS EAC packages
+python3 -m unittest discover -s scripts/tests -p test_bump.py -v
 scripts/tests/test_cachyos_eac.sh
-shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/*.sh scripts/tests/*.sh
+shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/verify_signatures.sh
 pkgcheck scan
 ```
 
@@ -131,7 +134,7 @@ scripts/tests/verify_signatures.sh DISTDIR
 
 Checks every EAC kernel and systemd-boot package file in `DISTDIR` with the tool's own `signed_by_ca`. The CA is taken from CachyOS's signing-key package and must match the SHA-256 fingerprint pinned in the signing-key ebuild. The bump workflow runs it on the files it just downloaded. If CachyOS ever signs a release with another key, the workflow fails instead of opening a pull request.
 
-## Checks in the bump workflow
+## Checks in the CachyOS bump workflow
 
 Before it opens a pull request, the bump workflow:
 
@@ -150,7 +153,7 @@ Started by hand with **verify**, it also re-downloads the files of every ebuild 
 
 ## pkgcheck and the NVIDIA package
 
-Both workflows run pkgcheck twice. The first run covers every package except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks. The second covers that package with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
+The CachyOS EAC workflows run pkgcheck twice. The first run covers their packages except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks. The second covers that package with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
 
 ## Adding tests
 

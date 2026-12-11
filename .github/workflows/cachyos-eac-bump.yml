@@ -1,4 +1,4 @@
-name: Bump CachyOS versions
+name: Bump CachyOS EAC versions
 
 # Checks CachyOS's repositories once a day. When a release is complete on the
 # mirror, adds the ebuilds, regenerates the Manifests and metadata cache,
@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bump
+  group: cachyos-eac-bump
   cancel-in-progress: false
 
 jobs:
@@ -107,21 +107,13 @@ jobs:
 
       - name: Script tests
         if: steps.changes.outputs.changed == 'true'
-        run: python3 -m unittest discover -s scripts/tests
+        run: python3 -m unittest discover -s scripts/tests -p test_bump.py
 
-      - name: pkgcheck targets
-        if: steps.changes.outputs.changed == 'true'
-        id: targets
-        run: |
-          # Every package except the NVIDIA one, which gets its own run below
-          list=$(ls -d */*/ | sed 's#/$##' | grep -vE '^(scripts|metadata|profiles|\.github)/' | grep -vx 'x11-drivers/cachyos-eac-nvidia-bin' | tr '\n' ' ')
-          echo "list=$list" >> "$GITHUB_OUTPUT"
-
-      - name: pkgcheck (all packages but NVIDIA)
+      - name: pkgcheck (EAC packages but NVIDIA)
         if: steps.changes.outputs.changed == 'true'
         uses: pkgcore/pkgcheck-action@v1
         with:
-          args: ${{ steps.targets.outputs.list }}
+          args: app-admin/cachyos-eac-tools app-crypt/cachyos-eac-signing-key sys-boot/systemd-boot-cachyos-signed-bin sys-kernel/cachyos-eac-kernel-bin
 
       # cachyos-eac-nvidia-bin requires the exact nvidia-drivers versions
       # CachyOS builds against. Gentoo may not have them yet (USE=kernel-open
@@ -182,7 +174,7 @@ jobs:
         if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh workflow run ci.yml --ref bump/cachyos -R "$GITHUB_REPOSITORY"
+        run: gh workflow run cachyos-eac-ci.yml --ref bump/cachyos -R "$GITHUB_REPOSITORY"
 
       # GitHub emails a failed scheduled run to whoever last changed the cron
       # schedule (the repository owner here), so the problems bump.py found

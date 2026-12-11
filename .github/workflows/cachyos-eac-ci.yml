@@ -1,9 +1,48 @@
-name: CI
+name: CachyOS EAC CI
+
+# Tests and pkgcheck for the CachyOS EAC packages, cachyos-eac and bump.py.
+# Runs when they change; the bump workflow also starts it on its pull request.
 
 on:
   push:
     branches: [main]
+    paths:
+      - "app-admin/cachyos-eac-tools/**"
+      - "app-crypt/cachyos-eac-signing-key/**"
+      - "sys-boot/systemd-boot-cachyos-signed-bin/**"
+      - "sys-kernel/cachyos-eac-kernel-bin/**"
+      - "x11-drivers/cachyos-eac-nvidia-bin/**"
+      - "metadata/md5-cache/*/cachyos-eac-*"
+      - "metadata/md5-cache/sys-boot/systemd-boot-cachyos-signed-bin-*"
+      - "metadata/layout.conf"
+      - "profiles/**"
+      - "scripts/bump.py"
+      - "scripts/ci-manifest.sh"
+      - "scripts/tests/test_bump.py"
+      - "scripts/tests/test_cachyos_eac.sh"
+      - "scripts/tests/test_install.sh"
+      - "scripts/tests/verify_signatures.sh"
+      - "scripts/tests/fake-efibootmgr"
+      - ".github/workflows/cachyos-eac-*.yml"
   pull_request:
+    paths:
+      - "app-admin/cachyos-eac-tools/**"
+      - "app-crypt/cachyos-eac-signing-key/**"
+      - "sys-boot/systemd-boot-cachyos-signed-bin/**"
+      - "sys-kernel/cachyos-eac-kernel-bin/**"
+      - "x11-drivers/cachyos-eac-nvidia-bin/**"
+      - "metadata/md5-cache/*/cachyos-eac-*"
+      - "metadata/md5-cache/sys-boot/systemd-boot-cachyos-signed-bin-*"
+      - "metadata/layout.conf"
+      - "profiles/**"
+      - "scripts/bump.py"
+      - "scripts/ci-manifest.sh"
+      - "scripts/tests/test_bump.py"
+      - "scripts/tests/test_cachyos_eac.sh"
+      - "scripts/tests/test_install.sh"
+      - "scripts/tests/verify_signatures.sh"
+      - "scripts/tests/fake-efibootmgr"
+      - ".github/workflows/cachyos-eac-*.yml"
   workflow_dispatch:
 
 permissions:
@@ -22,10 +61,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends sbsigntool shellcheck zstd
 
       - name: bump.py unit tests
-        run: python3 -m unittest discover -s scripts/tests -v
+        run: python3 -m unittest discover -s scripts/tests -p test_bump.py -v
 
       - name: shellcheck
-        run: shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/*.sh scripts/tests/*.sh
+        run: shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/verify_signatures.sh
 
       - name: cachyos-eac tests
         run: scripts/tests/test_cachyos_eac.sh
@@ -36,17 +75,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: pkgcheck targets
-        id: targets
-        run: |
-          # Every package except the NVIDIA one, which gets its own run below
-          list=$(ls -d */*/ | sed 's#/$##' | grep -vE '^(scripts|metadata|profiles|\.github)/' | grep -vx 'x11-drivers/cachyos-eac-nvidia-bin' | tr '\n' ' ')
-          echo "list=$list" >> "$GITHUB_OUTPUT"
-
-      - name: pkgcheck (all packages but NVIDIA)
+      - name: pkgcheck (EAC packages but NVIDIA)
         uses: pkgcore/pkgcheck-action@v1
         with:
-          args: ${{ steps.targets.outputs.list }}
+          args: app-admin/cachyos-eac-tools app-crypt/cachyos-eac-signing-key sys-boot/systemd-boot-cachyos-signed-bin sys-kernel/cachyos-eac-kernel-bin
 
       # cachyos-eac-nvidia-bin requires the exact nvidia-drivers versions
       # CachyOS builds against. Gentoo may not have them yet (USE=kernel-open
