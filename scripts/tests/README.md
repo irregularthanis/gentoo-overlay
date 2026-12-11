@@ -10,13 +10,16 @@
 - [xfce4-settings](#xfce4-settings)
   - [test_xfce4_settings_bump.py](#test_xfce4_settings_bumppy)
   - [test_xfce4_settings.sh](#test_xfce4_settingssh)
+- [openrgb-plugin-effects](#openrgb-plugin-effects)
+  - [test_openrgb_plugin_effects_bump.py](#test_openrgb_plugin_effects_bumppy)
+  - [test_openrgb_plugin_effects.sh](#test_openrgb_plugin_effectssh)
 - [pkgcheck exceptions](#pkgcheck-exceptions)
 - [Adding tests](#adding-tests)
 
 The tests are grouped like the packages, and each group has its own CI workflow that runs only when that group's files change.
 
 - **CachyOS EAC packages.** The tests cover the two pieces of code that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed.
-- **xfce4-settings.** `scripts/xfce4_settings_bump.py` keeps the overlay's copy of Gentoo's ebuild and its patch current, and `test_xfce4_settings.sh` checks that the result still matches Gentoo's ebuild and builds.
+- **xfce4-settings** and **openrgb-plugin-effects.** Each has its own bump script, which keeps the overlay's copy of Gentoo's ebuild and its patch current, and a build test that checks the result still matches Gentoo's ebuild and builds.
 
 The ebuilds themselves are checked by pkgcheck.
 
@@ -45,6 +48,16 @@ The ebuilds themselves are checked by pkgcheck.
 | shellcheck (`test_xfce4_settings.sh`) | ✅ | |
 | pkgcheck (overriding Gentoo's package allowed, see below) | ✅ | ✅ |
 
+**openrgb-plugin-effects**
+
+| Check | [openrgb-plugin-effects CI](../../.github/workflows/openrgb-plugin-effects-ci.yml) (pushes and pull requests that change it) | [openrgb-plugin-effects bump](../../.github/workflows/openrgb-plugin-effects-bump.yml) (daily, before opening a pull request) |
+|---|---|---|
+| `test_openrgb_plugin_effects_bump.py` | ✅ | ✅ |
+| `test_openrgb_plugin_effects.sh drift` (the ebuild and `files/` are Gentoo's plus the patch) | ✅ pull requests and manual runs | ✅ |
+| `test_openrgb_plugin_effects.sh` build (emerge picks it, build, installed plugin, fixed source) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
+| shellcheck (`test_openrgb_plugin_effects.sh`) | ✅ | |
+| pkgcheck (overriding Gentoo's package allowed, see below) | ✅ | ✅ |
+
 ## Running them locally
 
 From the repository root:
@@ -60,14 +73,19 @@ python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py -v
 scripts/tests/test_xfce4_settings.sh drift
 shellcheck scripts/tests/test_xfce4_settings.sh
 
+# openrgb-plugin-effects
+python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bump.py -v
+scripts/tests/test_openrgb_plugin_effects.sh drift
+shellcheck scripts/tests/test_openrgb_plugin_effects.sh
+
 pkgcheck scan
 ```
 
-`pkgcheck scan` reports `MasterPackageClobbered` for `xfce-base/xfce4-settings`, which is expected (see [pkgcheck exceptions](#pkgcheck-exceptions)).
+`pkgcheck scan` reports `MasterPackageClobbered` for `xfce-base/xfce4-settings` and `app-misc/openrgb-plugin-effects`, which is expected (see [pkgcheck exceptions](#pkgcheck-exceptions)).
 
-- `test_bump.py` and `test_xfce4_settings_bump.py` need only Python 3 (and `patch` for the second) and run offline. The zstd test also uses the `zstd` command and is skipped without it.
+- `test_bump.py`, `test_xfce4_settings_bump.py` and `test_openrgb_plugin_effects_bump.py` need only Python 3 (and `patch` for the last two) and run offline. The zstd test also uses the `zstd` command and is skipped without it.
 - `test_cachyos_eac.sh` needs `openssl`, `sbsigntools` (`sbsign`, `sbverify`, `sbattach`), `curl`, `tar` with zstd support and `python3`. It downloads CachyOS's signed systemd-boot and the CA package (about 200 KB). Without the signature tools, it skips the signature tests and says so.
-- `test_install.sh` and `test_xfce4_settings.sh` need root on a Gentoo system you can throw away; see below. `test_xfce4_settings.sh drift` is the exception: it only reads files and runs anywhere with Gentoo's repository (`GENTOO`, default `/var/db/repos/gentoo`).
+- `test_install.sh`, `test_xfce4_settings.sh` and `test_openrgb_plugin_effects.sh` need root on a Gentoo system you can throw away; see below. Their `drift` phase is the exception: it only reads files and runs anywhere with Gentoo's repository (`GENTOO`, default `/var/db/repos/gentoo`).
 - Nothing else needs root. Nothing touches `/boot`, the ESP, EFI variables or `/etc`.
 
 ## test_bump.py
@@ -214,13 +232,49 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
   bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_xfce4_settings.sh all'
 ```
 
+## openrgb-plugin-effects
+
+### test_openrgb_plugin_effects_bump.py
+
+Offline unit tests for `scripts/openrgb_plugin_effects_bump.py`, built like `test_xfce4_settings_bump.py`: a temporary overlay with the real package and README, a fake Gentoo repository made from the real ebuild, and made-up release tarballs. The overlay's patch and Gentoo's two patches are small stand-ins.
+
+| Area | What is checked |
+|---|---|
+| Versions | Version order and the revision + 100 mapping, as for xfce4-settings |
+| The committed package | The script turns Gentoo's ebuild into exactly the committed ebuild, with `PATCHES+=` after Gentoo's `PATCHES` and before `src_prepare`; the patches Gentoo's ebuild names are in `files/`; the patch is named for the version, says so in its header and touches only `Effects/Sequence/Sequence.cpp`; the docs carry the committed version; the release URL is the first `SRC_URI` entry |
+| Placing the patch | Without a Gentoo `PATCHES` list, `PATCHES+=` goes before `src_prepare`; a second Gentoo `PATCHES=` list is refused |
+| Following Gentoo | Up to date: nothing changes and nothing is downloaded. A newer `~amd64`-only ebuild is ignored. Gentoo changing its ebuild in place updates the overlay's ebuild and keeps the docs. Gentoo changing, removing or adding files in `files/` updates the overlay's copies and keeps the overlay's patch. A new revision: new ebuild, same patch, nothing downloaded, docs updated, the old metadata cache entry removed and other packages' entries kept |
+| New versions | Gentoo's patches are applied first, then this patch; one applying with an offset is written again so it applies with none, under the new name and header. A patch that doesn't apply: status 3 and the patch's output in the summary. A Gentoo patch that doesn't apply: status 3, reported as Gentoo's, still a new ebuild for the draft. A release that already has the fix: status 3, the package, its cache entries and its table row removed |
+| Problems | No stable ebuild and a stable ebuild older than the overlay's base give status 3 and change nothing; a missing docs line gives status 3; `--dry-run` changes nothing |
+
+### test_openrgb_plugin_effects.sh
+
+Builds [`app-misc/openrgb-plugin-effects`](../../app-misc/openrgb-plugin-effects/README.md) in Gentoo's `gentoo/stage3` container, like `test_xfce4_settings.sh`. The **Build** job of the openrgb-plugin-effects CI runs it on pull requests and manual runs; the bump workflow runs the drift phase before opening its pull request.
+
+| Step | What is checked |
+|---|---|
+| Set up Portage | The overlay, `~amd64` for it, the desktop profile (its USE flags match more of Gentoo's prebuilt Qt packages), prebuilt dependencies, and `FEATURES=keepwork` so the built sources stay for the last step |
+| The ebuild is Gentoo's plus the patch (`drift`) | Gentoo's ebuild without its `KEYWORDS` line is the overlay's ebuild without its `KEYWORDS` line and its `# Overlay:` comment and `PATCHES+=` block; every file in Gentoo's `files/` is in the overlay's unchanged, and the overlay's `files/` has nothing else but the patch |
+| emerge picks the overlay's version (`resolve`) | `emerge --pretend` resolves the package to the overlay's version, `::irregularthanis` |
+| Build (`build`) | `emerge` builds it (OpenRGB itself too, if the binary package server doesn't have it), and the build log shows the patch being applied |
+| Check the installed plugin (`check-installed`) | The installed package comes from the overlay and owns `libOpenRGBEffectsPlugin.so`, a shared library. The `Sequence.cpp` it was built from splits the position with a `double` whole part, takes the color index from it, and has no `float` whole part left |
+
+It doesn't run OpenRGB or the effect; that needs RGB hardware. See the [package README](../../app-misc/openrgb-plugin-effects/README.md#tests) for how the fix was checked.
+
+To run it by hand, use a container you delete afterwards:
+
+```sh
+docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
+  bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_openrgb_plugin_effects.sh all'
+```
+
 ## pkgcheck exceptions
 
 The CachyOS EAC workflows run pkgcheck twice. The first run covers their packages except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks.
 
 **The NVIDIA package.** The second run covers it with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
 
-**`xfce4-settings`.** The xfce4-settings workflows run pkgcheck on it with `MasterPackageClobbered` turned off. That check reports an overlay package with the same name as a Gentoo package, which is what this package is for: a patched copy of Gentoo's ebuild that replaces it. Every other check applies.
+**`xfce4-settings` and `openrgb-plugin-effects`.** Their workflows run pkgcheck on them with `MasterPackageClobbered` turned off. That check reports an overlay package with the same name as a Gentoo package, which is what this package is for: a patched copy of Gentoo's ebuild that replaces it. Every other check applies.
 
 ## Adding tests
 

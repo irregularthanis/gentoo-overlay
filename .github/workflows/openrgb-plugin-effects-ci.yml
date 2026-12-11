@@ -1,0 +1,107 @@
+name: openrgb-plugin-effects CI
+
+# Tests, pkgcheck and a build of app-misc/openrgb-plugin-effects, Gentoo's ebuild plus
+# the Sequence fix. Runs when the package, its scripts or its workflows
+# change; the bump workflow also starts it on its pull request.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "app-misc/openrgb-plugin-effects/**"
+      - "metadata/md5-cache/app-misc/openrgb-plugin-effects-*"
+      - "metadata/layout.conf"
+      - "profiles/**"
+      - "scripts/openrgb_plugin_effects_bump.py"
+      - "scripts/ci-manifest.sh"
+      - "scripts/tests/test_openrgb_plugin_effects.sh"
+      - "scripts/tests/test_openrgb_plugin_effects_bump.py"
+      - ".github/workflows/openrgb-plugin-effects-*.yml"
+  pull_request:
+    paths:
+      - "app-misc/openrgb-plugin-effects/**"
+      - "metadata/md5-cache/app-misc/openrgb-plugin-effects-*"
+      - "metadata/layout.conf"
+      - "profiles/**"
+      - "scripts/openrgb_plugin_effects_bump.py"
+      - "scripts/ci-manifest.sh"
+      - "scripts/tests/test_openrgb_plugin_effects.sh"
+      - "scripts/tests/test_openrgb_plugin_effects_bump.py"
+      - ".github/workflows/openrgb-plugin-effects-*.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  scripts:
+    name: Scripts and tool tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patch shellcheck
+
+      - name: openrgb_plugin_effects_bump.py unit tests
+        run: python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bump.py -v
+
+      - name: shellcheck
+        run: shellcheck scripts/tests/test_openrgb_plugin_effects.sh
+
+  pkgcheck:
+    name: pkgcheck
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # openrgb-plugin-effects replaces Gentoo's package of the same name on purpose
+      # (a patched copy of Gentoo's ebuild), which pkgcheck reports as an
+      # error; every other check applies
+      - name: pkgcheck (overriding Gentoo's package allowed)
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: -k=-MasterPackageClobbered app-misc/openrgb-plugin-effects
+
+  build:
+    name: Build
+    # Compiles the package, so only for pull requests and manual runs
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    # The whole job runs in Gentoo's official stage3 image
+    container:
+      image: docker.io/gentoo/stage3:latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      T: scripts/tests/test_openrgb_plugin_effects.sh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Gentoo repository
+        run: emerge-webrsync --quiet
+
+      - name: Set up Portage
+        id: setup
+        run: bash "$T" setup
+
+      - name: The ebuild is Gentoo's plus the patch
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" drift
+
+      - name: emerge picks the overlay's version
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" resolve
+
+      - name: Build
+        id: build
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: bash "$T" build
+
+      - name: Check the installed dialog
+        if: "!cancelled() && steps.build.outcome == 'success'"
+        run: bash "$T" check-installed
