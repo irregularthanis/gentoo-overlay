@@ -54,6 +54,7 @@ emerge --depclean           # removes the previous EAC kernel
 | [`app-crypt/cachyos-eac-signing-key`](app-crypt/cachyos-eac-signing-key/README.md) | 1_p2 | CachyOS EAC CA certificate |
 | [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.7_p3 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
 | [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.10 | `cachyos-eac`: sets up and checks the EAC boot entry |
+| [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | 4.20.5-r100 | Gentoo's Xfce settings with a "Mirror of" option: mirror some displays, extend the others |
 
 ## Guides
 
@@ -69,6 +70,13 @@ Each group of packages has its own CI and bump workflows, which run only when it
 - **When something is wrong:** the daily run fails, and GitHub emails it, when a package's newest version can no longer be downloaded, a CachyOS release has stayed incomplete on the mirror for more than three days, or a package has gone from CachyOS's repository. A complete release still gets its pull request first. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
 - **By hand:** `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new releases. `--prune` removes ebuilds whose package files CachyOS no longer serves, but never the newest one, and stops on any mirror error instead of treating it as "file gone". Then run `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis`.
 - **Tests** ([CachyOS EAC CI](.github/workflows/cachyos-eac-ci.yml), on pushes and pull requests that change these packages, `cachyos-eac`, `bump.py` or their tests): `python3 -m unittest discover -s scripts/tests -p test_bump.py` (bump.py, offline), `scripts/tests/test_cachyos_eac.sh` (the tool's command line handling and signature check, against CachyOS's real files and test certificates), shellcheck and pkgcheck. Pull requests also run `scripts/tests/test_install.sh` in a Gentoo container: it installs the packages, checks them, removes them, runs depclean and checks that nothing is left.
+
+### xfce4-settings
+
+- **Following Gentoo:** a [daily workflow](.github/workflows/xfce4-settings-bump.yml) runs `scripts/xfce4_settings_bump.py` against Gentoo's repository. When Gentoo's newest amd64-stable `xfce4-settings` ebuild changes, it updates the overlay's copy (Gentoo's ebuild plus the patch), writes the patch again against a new release, updates the version in the package table above and in the package README, regenerates the Manifest and metadata cache, runs the checks below, opens a pull request and starts the [xfce4-settings CI](.github/workflows/xfce4-settings-ci.yml) on it. Nothing is merged automatically.
+- **When something is wrong:** if the patch doesn't apply to a new version, or Xfce's release already has the change, the pull request is a draft and the run fails, so GitHub emails it. Details: [Following Gentoo](xfce-base/xfce4-settings/README.md#following-gentoo).
+- **By hand:** `scripts/xfce4_settings_bump.py [--gentoo DIR] [--dry-run]` (default `/var/db/repos/gentoo`). Then run `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis xfce-base/xfce4-settings`.
+- **Tests** ([xfce4-settings CI](.github/workflows/xfce4-settings-ci.yml), on pushes and pull requests that change the package, its scripts or its tests): `python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py` (the bump script, offline), shellcheck and pkgcheck. Pull requests also run `scripts/tests/test_xfce4_settings.sh` in a Gentoo container: it checks the ebuild against Gentoo's, builds the package and checks the patched dialog.
 
 What each test covers and how to run them: [scripts/tests/README.md](scripts/tests/README.md).
 

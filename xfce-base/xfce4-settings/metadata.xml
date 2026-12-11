@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>evil.arthanis@gmail.com</email>
+		<name>irregularthanis</name>
+	</maintainer>
+	<longdescription>
+		Gentoo's xfce4-settings with one patch: a "Mirror of" option in the
+		display settings, to mirror some displays and extend the others.
+	</longdescription>
+	<use>
+		<flag name="libcanberra">Enable sound event support using <pkg>media-libs/libcanberra</pkg></flag>
+		<flag name="xklavier">Enable keyboard layout selection support using <pkg>x11-libs/libxklavier</pkg></flag>
+	</use>
+	<upstream>
+		<bugs-to>https://gitlab.xfce.org/xfce/xfce4-settings/-/issues</bugs-to>
+	</upstream>
+</pkgmetadata>

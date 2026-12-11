@@ -7,10 +7,18 @@
 - [test_install.sh](#test_installsh)
 - [verify_signatures.sh](#verify_signaturessh)
 - [Checks in the CachyOS bump workflow](#checks-in-the-cachyos-bump-workflow)
-- [pkgcheck and the NVIDIA package](#pkgcheck-and-the-nvidia-package)
+- [xfce4-settings](#xfce4-settings)
+  - [test_xfce4_settings_bump.py](#test_xfce4_settings_bumppy)
+  - [test_xfce4_settings.sh](#test_xfce4_settingssh)
+- [pkgcheck exceptions](#pkgcheck-exceptions)
 - [Adding tests](#adding-tests)
 
-The tests are grouped like the packages, and each group has its own CI workflow that runs only when that group's files change. For the CachyOS EAC packages, the tests cover the two pieces of code that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed. The ebuilds themselves are checked by pkgcheck.
+The tests are grouped like the packages, and each group has its own CI workflow that runs only when that group's files change.
+
+- **CachyOS EAC packages.** The tests cover the two pieces of code that can do damage if they are wrong. `scripts/bump.py` decides which ebuilds exist. The `cachyos-eac` tool decides what goes onto the ESP and whether a file counts as CachyOS-signed.
+- **xfce4-settings.** `scripts/xfce4_settings_bump.py` keeps the overlay's copy of Gentoo's ebuild and its patch current, and `test_xfce4_settings.sh` checks that the result still matches Gentoo's ebuild and builds.
+
+The ebuilds themselves are checked by pkgcheck.
 
 ## What runs where
 
@@ -22,10 +30,20 @@ The tests are grouped like the packages, and each group has its own CI workflow 
 | `test_cachyos_eac.sh` | ✅ | |
 | `test_install.sh` (install, check, remove, depclean, check for leftovers) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
 | shellcheck (tool, scripts, tests) | ✅ | |
-| pkgcheck (dependency availability checks relaxed for the NVIDIA package only, see below) | ✅ | ✅ |
+| pkgcheck (dependency checks relaxed for the NVIDIA package, see below) | ✅ | ✅ |
 | `verify_signatures.sh` on the downloaded packages | | ✅ |
 | Every downloaded file is a zstd package, not an HTML page | | ✅ |
 | Regenerated Manifests match the committed ones | | ✅ (verify mode only) |
+
+**xfce4-settings**
+
+| Check | [xfce4-settings CI](../../.github/workflows/xfce4-settings-ci.yml) (pushes and pull requests that change it) | [xfce4-settings bump](../../.github/workflows/xfce4-settings-bump.yml) (daily, before opening a pull request) |
+|---|---|---|
+| `test_xfce4_settings_bump.py` | ✅ | ✅ |
+| `test_xfce4_settings.sh drift` (the ebuild is Gentoo's plus the patch) | ✅ pull requests and manual runs | ✅ |
+| `test_xfce4_settings.sh` build (emerge picks it, build, installed dialog) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
+| shellcheck (`test_xfce4_settings.sh`) | ✅ | |
+| pkgcheck (overriding Gentoo's package allowed, see below) | ✅ | ✅ |
 
 ## Running them locally
 
@@ -36,12 +54,20 @@ From the repository root:
 python3 -m unittest discover -s scripts/tests -p test_bump.py -v
 scripts/tests/test_cachyos_eac.sh
 shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/verify_signatures.sh
+
+# xfce4-settings
+python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py -v
+scripts/tests/test_xfce4_settings.sh drift
+shellcheck scripts/tests/test_xfce4_settings.sh
+
 pkgcheck scan
 ```
 
-- `test_bump.py` needs only Python 3 and runs offline. The zstd test also uses the `zstd` command and is skipped without it.
+`pkgcheck scan` reports `MasterPackageClobbered` for `xfce-base/xfce4-settings`, which is expected (see [pkgcheck exceptions](#pkgcheck-exceptions)).
+
+- `test_bump.py` and `test_xfce4_settings_bump.py` need only Python 3 (and `patch` for the second) and run offline. The zstd test also uses the `zstd` command and is skipped without it.
 - `test_cachyos_eac.sh` needs `openssl`, `sbsigntools` (`sbsign`, `sbverify`, `sbattach`), `curl`, `tar` with zstd support and `python3`. It downloads CachyOS's signed systemd-boot and the CA package (about 200 KB). Without the signature tools, it skips the signature tests and says so.
-- `test_install.sh` needs root on a Gentoo system you can throw away; see below.
+- `test_install.sh` and `test_xfce4_settings.sh` need root on a Gentoo system you can throw away; see below. `test_xfce4_settings.sh drift` is the exception: it only reads files and runs anywhere with Gentoo's repository (`GENTOO`, default `/var/db/repos/gentoo`).
 - Nothing else needs root. Nothing touches `/boot`, the ESP, EFI variables or `/etc`.
 
 ## test_bump.py
@@ -151,9 +177,50 @@ Before it opens a pull request, the bump workflow:
 
 Started by hand with **verify**, it also re-downloads the files of every ebuild and fails if a Manifest no longer matches. This catches files CachyOS replaced or removed. On 2026-12-04, the first verify run found the generic 7.3.7-2 packages already gone from the mirror.
 
-## pkgcheck and the NVIDIA package
+## xfce4-settings
 
-The CachyOS EAC workflows run pkgcheck twice. The first run covers their packages except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks. The second covers that package with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
+### test_xfce4_settings_bump.py
+
+Offline unit tests for `scripts/xfce4_settings_bump.py`. Each test copies the overlay's real `xfce4-settings` package and README into a temporary overlay, builds a fake Gentoo repository from the real ebuild, and serves made-up release tarballs instead of downloading. The patch in the temporary overlay is a small stand-in, so releases where it applies, applies with an offset, doesn't apply or is already in can be made up.
+
+| Area | What is checked |
+|---|---|
+| Versions | Gentoo version order (`_alpha` to `_p`, revisions, `4.20.10` after `4.20.9`); Gentoo's revision N is the overlay's 100 + N, and back; a revision below 100 is refused |
+| The committed package | The script turns Gentoo's ebuild into exactly the committed ebuild; the patch is named for the version, says so in its header and touches the dialog's two files; the README's package table and the package README's "Current version" line and "Changes" list carry the committed version; the release URL is computed from `SRC_URI` |
+| Following Gentoo | Up to date: nothing changes and nothing is downloaded. A newer `~amd64`-only ebuild is ignored. Gentoo changing its ebuild in place: the overlay's ebuild is rewritten, the docs keep their version. A new revision: new ebuild, same patch, nothing downloaded, docs updated, the old metadata cache entry removed |
+| New versions | The patch applying with an offset is written again so it applies with no offset, under the new version's name, with its header updated. A patch that doesn't apply: status 3, the new ebuild with the old patch, and the patch's output in the summary. A release that already has the change: status 3, the package, its cache entries and its table row removed |
+| Problems | No stable ebuild, a stable ebuild older than the overlay's base, Gentoo setting `PATCHES` itself, and a missing docs line each give status 3; the first three change nothing. `--dry-run` changes nothing |
+
+The tests found that `patch --batch` applies a patch backwards when it looks already applied, which would have turned "Xfce has the change" into a patch removing it. The script uses `--force`, like Gentoo's `eapply`.
+
+### test_xfce4_settings.sh
+
+Builds [`xfce-base/xfce4-settings`](../../xfce-base/xfce4-settings/README.md) and checks the result. The version under test is the overlay's only `xfce4-settings` ebuild; Gentoo's matching ebuild is the one with the revision lowered by 100. The **Build** job of the xfce4-settings CI runs it in Gentoo's `gentoo/stage3` container, one step per phase, on pull requests and manual runs. The bump workflow runs the drift phase before opening its pull request.
+
+| Step | What is checked |
+|---|---|
+| Set up Portage | The overlay, `~amd64` for it, the desktop profile (its USE flags match more of Gentoo's prebuilt GTK packages), prebuilt dependencies, the USE flags of the machine the patch was tested on (`X`, no `wayland`), and `dev-util/glib-utils`. Gentoo's ebuild doesn't list `glib-utils`, but the build needs its `glib-mkenums`; desktop systems have it installed already, a bare stage3 doesn't |
+| The ebuild is Gentoo's plus the patch (`drift`) | Gentoo's ebuild without its `KEYWORDS` line is the overlay's ebuild without its `KEYWORDS` line and its `# Overlay:` comment and `PATCHES` block. Fails with the difference when Gentoo changes its ebuild, and with a message when Gentoo drops that version |
+| emerge picks the overlay's version (`resolve`) | `emerge --pretend` resolves `xfce-base/xfce4-settings` to the overlay's version, `::irregularthanis`, over Gentoo's |
+| Build (`build`) | `emerge` builds it, and the build log shows the patch being applied |
+| Check the installed dialog (`check-installed`) | The installed package comes from the overlay. The dialog's layout, extracted from `/usr/bin/xfce4-display-settings` with `gresource`, has the **Mirror _of:** label and its combo box, the label's shortcut opens the combo box, both share a row below **Reflection** with **Apply** below them, no two widgets share a cell of the grid, and **Mirror displays** is unchanged |
+
+It doesn't open the dialog or test mirroring, which needs several real displays. That was tested by hand; see the [package README](../../xfce-base/xfce4-settings/README.md#tests).
+
+To run it by hand, use a container you delete afterwards:
+
+```sh
+docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
+  bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_xfce4_settings.sh all'
+```
+
+## pkgcheck exceptions
+
+The CachyOS EAC workflows run pkgcheck twice. The first run covers their packages except `x11-drivers/cachyos-eac-nvidia-bin`, with all checks.
+
+**The NVIDIA package.** The second run covers it with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
+
+**`xfce4-settings`.** The xfce4-settings workflows run pkgcheck on it with `MasterPackageClobbered` turned off. That check reports an overlay package with the same name as a Gentoo package, which is what this package is for: a patched copy of Gentoo's ebuild that replaces it. Every other check applies.
 
 ## Adding tests
 
