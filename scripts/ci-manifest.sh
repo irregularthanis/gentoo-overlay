@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs inside a gentoo/stage3 container in the bump workflow: regenerates the
-# Manifest of each package given as an argument and the overlay's metadata
-# cache. The overlay is mounted at /overlay, the Gentoo repository at
+# Runs inside a gentoo/stage3 container in the bump workflows: regenerates the
+# Manifest and the metadata cache entries of each package given as an
+# argument. Other packages' cache entries are left alone, so one domain's bump
+# never touches another's. The overlay is mounted at /overlay, the Gentoo repository at
 # /var/db/repos/gentoo and the distfiles directory at /distfiles.
 #
 # Usage: ci-manifest.sh CATEGORY/PACKAGE...
@@ -48,7 +49,8 @@ done
 [[ $bad -eq 0 ]] || exit 1
 
 echo "::group::Metadata cache"
-egencache --update --repo irregularthanis --jobs "$(nproc)"
+# Only these packages; stale entries of their removed versions are deleted
+egencache --update --repo irregularthanis --jobs "$(nproc)" "$@"
 echo "::endgroup::"
 
 chown -R "${HOST_UID:-0}:${HOST_GID:-0}" /overlay /distfiles
