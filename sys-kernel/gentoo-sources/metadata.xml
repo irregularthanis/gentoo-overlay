@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE pkgmetadata SYSTEM "https://www.gentoo.org/dtd/metadata.dtd">
+<pkgmetadata>
+	<maintainer type="person">
+		<email>evil.arthanis@gmail.com</email>
+		<name>irregularthanis</name>
+	</maintainer>
+	<longdescription>
+		Gentoo's gentoo-sources with one patch: the amdgpu cursor no longer
+		stutters with two or more displays, as idle optimizations are
+		disallowed while a cursor update runs during the Idle State Manager's
+		hysteresis. The fix is accepted upstream (drm-next).
+	</longdescription>
+	<use>
+		<flag name="experimental">Apply experimental patches; for more information, see "https://wiki.gentoo.org/wiki/Project:Kernel/Experimental".</flag>
+	</use>
+	<upstream>
+		<remote-id type="cpe">cpe:/o:linux:linux_kernel</remote-id>
+	</upstream>
+</pkgmetadata>
