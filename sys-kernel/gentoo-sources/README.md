@@ -1,8 +1,10 @@
 # `sys-kernel/gentoo-sources`
 
-Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is accepted upstream and on its way to mainline Linux. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's newest version automatically.
+Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is accepted upstream and on its way to mainline Linux. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's kernels automatically, series by series.
 
-Current version: **7.3.8-r100**, from Gentoo's `gentoo-sources-7.3.8.ebuild`.
+Current versions: **7.3.8-r100** (from Gentoo's `gentoo-sources-7.3.8.ebuild`).
+
+Gentoo versions with the fix: none yet.
 
 ## Contents
 
@@ -44,7 +46,7 @@ It is not in a mainline or stable release yet (checked 2026-12-11). The commit c
 - Bug report: [drm/amd#6115](https://gitlab.freedesktop.org/drm/amd/-/issues/6115). [drm/amd#4906](https://gitlab.freedesktop.org/drm/amd/-/issues/4906) (RX 7900 XTX) likely has the same cause.
 - Review: [v2 on amd-gfx](https://lore.kernel.org/r/20261116001151.28754-1-claudioforain@gmail.com/), the version applied. [v1](https://lore.kernel.org/r/20261109230147.16302-1-claudioforain@gmail.com/) took a different approach and was dropped.
 
-Once a gentoo-sources version with the fix reaches Gentoo, the daily workflow opens the pull request that removes this package (see [Following Gentoo](#following-gentoo)).
+Once a gentoo-sources version with the fix reaches Gentoo, the overlay stops adding versions of that kernel series and records it in the "Gentoo versions with the fix" line above. Its older versions stay until Gentoo removes them; the pull request that retires the last one removes this package (see [Following Gentoo](#following-gentoo)).
 
 ## Installing
 
@@ -54,7 +56,7 @@ With the overlay enabled and `~amd64` accepted from it (see [Enabling the overla
 emerge -av sys-kernel/gentoo-sources
 ```
 
-The list shows the current version above with `::irregularthanis`. Portage installs the sources in `/usr/src/linux-<version>-gentoo-r100` and applies the patch; the emerge output shows `Applying gentoo-sources-<version>-amdgpu-cursor-idle.patch`.
+The list shows the newest of the current versions above with `::irregularthanis`. To install another one, name it: `emerge -av =sys-kernel/gentoo-sources-<version>-r100`. Portage installs the sources in `/usr/src/linux-<version>-gentoo-r100` and applies the patch; the emerge output shows `Applying gentoo-sources-<version>-amdgpu-cursor-idle.patch`.
 
 If you applied the patch yourself through `/etc/portage/patches/sys-kernel/gentoo-sources`, delete that copy first. Otherwise Portage applies the same change twice and the install fails.
 
@@ -83,41 +85,45 @@ The revision is part of the kernel's name: `uname -r` shows `<version>-gentoo-r1
 
 The overlay has a package with the same name as Gentoo's. gentoo-sources is different from most packages in one way: every version is its own slot, with the revision included (`SLOT="7.3.8-r100"`). So the overlay's version doesn't replace Gentoo's `7.3.8`; both can be installed, in different directories under `/usr/src`.
 
-When you ask for `sys-kernel/gentoo-sources`, Portage installs the highest version your keywords allow. The overlay's version is Gentoo's newest amd64 version with the revision raised by 100:
+When you ask for `sys-kernel/gentoo-sources`, Portage installs the highest version your keywords allow. Each overlay version is one of Gentoo's versions with the revision raised by 100:
 
 | Gentoo | Overlay |
 |---|---|
 | `gentoo-sources-X.Y.Z.ebuild` | `gentoo-sources-X.Y.Z-r100.ebuild` |
 | `gentoo-sources-X.Y.Z-r1.ebuild` | `gentoo-sources-X.Y.Z-r101.ebuild` |
 
-So it is higher than every Gentoo revision of the same version and wins without repository priorities or masks. Gentoo's older kernel series (6.1, 6.6, 6.12, 6.18) stay Gentoo's: they don't have the code the fix changes.
+So each is higher than every Gentoo revision of the same version and wins without repository priorities or masks. Gentoo's kernel series older than the first one the overlay carried (6.1, 6.6, 6.12, 6.18) stay Gentoo's: they don't have the code the fix changes.
 
 The ebuild is Gentoo's with two changes: `KEYWORDS="~amd64"`, like every package in this overlay, and a `PATCHES+=` block, with a comment, before `src_prepare`. `kernel-2.eclass` applies it after Gentoo's genpatches. It adds `files/gentoo-sources-X.Y.Z-amdgpu-cursor-idle.patch`.
 
 ## Following Gentoo
 
-A [daily workflow](../../.github/workflows/gentoo-sources-bump.yml) runs [`scripts/gentoo_sources_bump.py`](../../scripts/gentoo_sources_bump.py) in Gentoo's stage3 container and compares the overlay's ebuild with Gentoo's newest gentoo-sources keyworded for amd64. That is stable or `~amd64`: Gentoo's 7.x kernels are `~amd64` only.
+A [daily workflow](../../.github/workflows/gentoo-sources-bump.yml) runs [`scripts/gentoo_sources_bump.py`](../../scripts/gentoo_sources_bump.py) in Gentoo's stage3 container and compares the overlay's versions with Gentoo's gentoo-sources ebuilds keyworded for amd64, stable or `~amd64` (Gentoo's 7.x kernels are `~amd64` only). The overlay can carry several versions, and follows each kernel series (7.3, 7.4, …) it carries:
 
-| Gentoo's newest ebuild | Pull request |
+| Gentoo | Pull request |
 |---|---|
-| The same as the overlay's base | None |
-| Same version, ebuild changed | The overlay's ebuild updated to match |
-| A new revision of the same version | The new ebuild, same patch |
-| A new version, and the patch applies with no fuzz | The new ebuild, and the patch written again against the new kernel |
-| A new version, and the patch doesn't apply | **Draft**, with the patch's output: the patch needs porting. The run fails, so GitHub emails the owner |
-| A new version that already has the fix (the patch applies in reverse) | **Draft** removing the package. The run fails too |
+| Still has every version the overlay carries, unchanged, and nothing newer | None |
+| Changed the ebuild of a version the overlay carries | That overlay version updated to match |
+| A new revision of a version the overlay carries | That overlay version replaced by the new revision, same patch |
+| Removed a version the overlay carries | That overlay version retired, its patch removed with it. Installed copies stay installed |
+| A newer version in a series the overlay carries, whether or not the older one is still there | The new version added, with the series' patch written again against it |
+| A newer version that starts a new series (7.4.1 when the overlay's newest is 7.3.x) | The new version added, with the newest patch written again against it |
+| A version to add, and the patch doesn't apply | **Draft**, with the patch's output: the patch needs porting. The run fails, so GitHub emails the owner |
+| A version to add that already has the fix (the patch applies in reverse) | Not added; the "Gentoo versions with the fix" line records it, and later versions of that series are skipped without being downloaded. Gentoo's own version is the higher one, so you get it |
+| Removed the last version the overlay carries | **Draft** removing the package. The run fails too |
+| Has only older versions of a series than the one the overlay carries | Nothing retired; the run fails, to be checked by hand |
 
-For a new version, Portage prepares Gentoo's own ebuild (`ebuild … prepare`: the kernel tarball plus Gentoo's genpatches, exactly as it installs them), and the patch is tried on that tree with no fuzz.
+A version is added only if it is newer than what the overlay carries in its series, or starts a newer series: the overlay never adds older kernels. For a version to add, Portage prepares Gentoo's own ebuild (`ebuild … prepare`: the kernel tarball plus Gentoo's genpatches, exactly as it installs them), and the patch is tried on that tree with no fuzz.
 
-Each pull request also updates the version in the [package table](../../README.md#packages), the "Current version" line above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/gentoo-sources-ci.yml) on the pull request. Nothing is merged automatically.
+Each pull request also updates the versions in the [package table](../../README.md#packages), the "Current versions" and "Gentoo versions with the fix" lines above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/gentoo-sources-ci.yml) on the pull request. Nothing is merged automatically.
 
-Between Gentoo adding a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's version, mask Gentoo's:
+Between Gentoo adding a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's versions, mask Gentoo's:
 
 ```sh
 echo 'sys-kernel/gentoo-sources::gentoo' >> /etc/portage/package.mask/gentoo-sources
 ```
 
-Remove that mask if the overlay drops the package.
+Remove that mask once the "Gentoo versions with the fix" line above lists a version, or when the overlay drops the package: from then on Gentoo's newer kernels have the fix themselves.
 
 ## Tests
 

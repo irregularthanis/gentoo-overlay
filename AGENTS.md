@@ -47,7 +47,7 @@ A patched Gentoo package is Gentoo's ebuild, copied unchanged except for `KEYWOR
 |---|---|---|
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | Gentoo's ebuild already has a `PATCHES` list and no `files/` | The basic pattern: release tarball from `SRC_URI`, patch ported with no fuzz |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | Gentoo's ebuild applies patches from its own `files/` | Copies of Gentoo's `files/`, kept in sync; Gentoo's patches applied before ours when porting |
-| [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | The sources are assembled by an eclass (genpatches), or are too large to unpack in Python | Porting on a tree Portage prepares (`ebuild … prepare`), so the bump script runs in the stage3 container; follows `~amd64`; a compile step in CI |
+| [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | The sources are assembled by an eclass (genpatches), are too large to unpack in Python, or every version is its own slot | Porting on a tree Portage prepares (`ebuild … prepare`), so the bump script runs in the stage3 container; follows `~amd64`; keeps several versions, one per Gentoo version still in the tree, and follows each kernel series; a compile step in CI |
 
 Do the steps below on one branch, in one pull request.
 
@@ -55,7 +55,7 @@ Do the steps below on one branch, in one pull request.
 
 Ask the owner, with a recommendation, before you start:
 
-- **Which Gentoo version.** The newest amd64-stable ebuild (xfce4-settings, openrgb-plugin-effects), or the newest keyworded for amd64 when the package is only `~amd64` in Gentoo (gentoo-sources). Keep only one version in the overlay.
+- **Which Gentoo versions.** For a single-slot package, one version: Gentoo's newest amd64-stable ebuild (xfce4-settings, openrgb-plugin-effects). For a package where every version is its own slot, such as kernels, keep each overlay version while Gentoo has it and follow each series (gentoo-sources), keyworded for amd64 stable or `~amd64` when Gentoo has it only as `~amd64`.
 - **Which form of the patch.** Prefer the change exactly as upstream accepted it. The bump script detects that a release has the fix by applying the patch in reverse, which only works if the patch matches upstream's code.
 - **How far CI goes.** Build and install the package, and check the fix in what was built, not just that the patch applied.
 
@@ -63,7 +63,7 @@ Ask the owner, with a recommendation, before you start:
 
 `<category>/<package>/`, next to Gentoo's name so it takes precedence:
 
-- **The ebuild** is `<package>-<version>-r<100 + Gentoo's revision>.ebuild`: Gentoo's `1.1` becomes `1.1-r100`, Gentoo's `1.1-r2` becomes `1.1-r102`. Generate it with the bump script's `make_ebuild()` from Gentoo's ebuild, never by hand. It changes `KEYWORDS` to `"~amd64"` and adds this block after Gentoo's `PATCHES=( … )` list, or before `src_prepare` when there is none:
+- **The ebuild** is `<package>-<version>-r<100 + Gentoo's revision>.ebuild`: Gentoo's `1.1` becomes `1.1-r100`, Gentoo's `1.1-r2` becomes `1.1-r102`. A package that keeps several versions has one ebuild and one patch file per version. Generate it with the bump script's `make_ebuild()` from Gentoo's ebuild, never by hand. It changes `KEYWORDS` to `"~amd64"` and adds this block after Gentoo's `PATCHES=( … )` list, or before `src_prepare` when there is none:
 
   ```sh
   # Overlay: Gentoo's <package>-<version>.ebuild plus this patch. It fixes
@@ -79,7 +79,7 @@ Ask the owner, with a recommendation, before you start:
 - **`Manifest`:** Gentoo's `DIST` lines for this version only.
 - **`metadata.xml`:** maintainer `irregularthanis` (`evil.arthanis@gmail.com`), a `longdescription` saying it is Gentoo's package plus the fix, Gentoo's `<use>` flags and `<upstream>` remote-ids.
 - **`README.md`** with a linked ToC and these lines, which the bump script and its tests rely on:
-  - `Current version: **<pvr>**, from Gentoo's \`<gentoo ebuild name>\`.`
+  - ``Current version: **<pvr>**, from Gentoo's `<gentoo ebuild name>`.`` For a package keeping several versions (gentoo-sources): ``Current versions: **<pvr>** (from Gentoo's `<name>`), …`` and `Gentoo versions with the fix: none yet.`
   - A `## Changes` list whose first entry is `- **<pvr>:** …`.
 
   Model it on an existing package README. Cover the bug, what the patch changes, where it is upstream (links to the commit or merge request, issue and review, and its status with a date), installing (including removing an `/etc/portage/patches` copy), how it takes precedence over Gentoo's package, following Gentoo, tests, and changes. Check the slot: most packages have one slot, so the overlay's version replaces Gentoo's, but gentoo-sources has `SLOT="${PVR}"`, so the two sit side by side.
@@ -97,7 +97,8 @@ What every bump script does, compared with Gentoo's chosen ebuild:
 | New revision | New ebuild, same patch, nothing downloaded |
 | New version, patch applies with no fuzz | New ebuild, patch written again against the new sources (`rediff`), docs updated |
 | New version, patch fails | The new ebuild keeps the old patch; exit status 3 |
-| New version already has the fix (patch applies in reverse) | Package, its cache entries and its README table row removed; exit status 3 |
+| New version already has the fix (patch applies in reverse) | Package, its cache entries and its README table row removed; exit status 3. A package keeping several versions instead doesn't add it, records it, and is removed only when Gentoo removes the last version it carries |
+| Gentoo removed a version (packages keeping several versions) | That version retired with its patch and cache entry |
 
 Exit status 3 means "needs attention". The workflow then opens a **draft** pull request and fails the run, so GitHub emails the owner. Apply patches the way Portage does: Gentoo's patches with `patch`'s default fuzz, as `eapply` does, then ours with `--fuzz=0`, always with `--force` and never `--batch` (see [Pitfalls](#pitfalls)). Unless `--dry-run` is given, the script updates the docs: the README table row, the "Current version" line and the Changes list. Removing an old version also removes its metadata cache entry, and only that entry.
 
@@ -192,7 +193,7 @@ Then push the branch, open the pull request and watch its CI. The build job is t
 
 ## Retiring a package
 
-When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. It removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. Before that pull request is merged, remove by hand in the same branch:
+When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Before that pull request is merged, remove by hand in the same branch:
 
 - `.github/workflows/<package>-ci.yml` and `<package>-bump.yml`
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`

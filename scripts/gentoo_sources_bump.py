@@ -1,39 +1,49 @@
 #!/usr/bin/env python3
-"""Follow Gentoo's newest sys-kernel/gentoo-sources ebuild.
+"""Follow Gentoo's sys-kernel/gentoo-sources ebuilds, kernel series by series.
 
-The overlay's gentoo-sources is Gentoo's newest amd64 ebuild (stable or
-~amd64: the kernel series this fix is for are only ~amd64 in Gentoo) with
-two changes: KEYWORDS="~amd64" and a PATCHES+= block for the amdgpu cursor
-idle fix (see make_ebuild), before src_prepare. kernel-2.eclass applies
-PATCHES after Gentoo's genpatches. Gentoo's revision N becomes the overlay's
-revision 100 + N, so Gentoo's 7.3.8 is the overlay's 7.3.8-r100. The
-overlay keeps only that one version; Gentoo's other kernel series stay
-Gentoo's.
+Each overlay version is one of Gentoo's gentoo-sources ebuilds keyworded for
+amd64 (stable or ~amd64: the kernel series this fix is for are only ~amd64
+in Gentoo) with two changes: KEYWORDS="~amd64" and a PATCHES+= block for the
+amdgpu cursor idle fix (see make_ebuild), before src_prepare. kernel-2.eclass
+applies PATCHES after Gentoo's genpatches. Gentoo's revision N becomes the
+overlay's revision 100 + N, so Gentoo's 7.3.8 is the overlay's 7.3.8-r100.
+Every gentoo-sources version is its own slot, so several can be installed.
 
-What a run does, compared with Gentoo's newest amd64 ebuild:
+The overlay can carry several versions, one patch file per version. A run:
 
-- Same version, same ebuild: nothing.
-- Same version, Gentoo changed its ebuild: updates the overlay's.
-- New revision of the same kernel version: new ebuild, same patch.
-- New kernel version: has Portage prepare Gentoo's ebuild (`ebuild ...
-  prepare`: the kernel tarball plus genpatches, exactly as it installs
-  them), applies this patch to that tree with no fuzz, and writes it again
-  against the result. If it doesn't apply, the new ebuild still gets the old
-  patch, so a pull request can show what needs porting, and the run reports
-  a problem. If it applies in reverse, the kernel has the fix: the package
-  is removed, also reported as a problem so the docs and CI get cleaned up
-  by hand before merging.
+1. Keeps every overlay version while Gentoo still has that kernel version,
+   following Gentoo's changes to its ebuild and new revisions of it. When
+   Gentoo removes it, the overlay version retires. If Gentoo has only older
+   versions left in that series, nothing is retired and the run reports a
+   problem.
+2. For each kernel series (7.3, 7.4, ...) the overlay carries, adds Gentoo's
+   newest version in that series when it is newer than the overlay's.
+3. Adds Gentoo's newest version when it starts a series newer than any the
+   overlay carries.
+
+To add a version, Portage prepares Gentoo's ebuild (`ebuild ... prepare`:
+the kernel tarball plus genpatches, exactly as it installs them), the
+patch of the overlay's newest version in that series (or overall, for a new
+series) is applied with no fuzz, and written again against the result. If it
+doesn't apply, the new ebuild still gets the old patch, so a pull request
+can show what needs porting, and the run reports a problem. If it applies in
+reverse, that kernel has the fix: it is not added, and the package README's
+"Gentoo versions with the fix" line records it, so later runs skip that
+series' versions from there on without preparing them. Older overlay
+versions stay until Gentoo removes them; when the last one retires, the
+package is removed, reported as a problem so the docs and CI get cleaned up
+by hand before merging.
 
 Preparing a tree needs Portage, so the daily workflow runs this script in
 Gentoo's stage3 container. Unless --dry-run is given, also updates the
-version in the README's package table and the package README's "Current
-version" line and "Changes" list. With --summary FILE, writes a Markdown
+versions in the README's package table and the package README's "Current
+versions" line and "Changes" list. With --summary FILE, writes a Markdown
 summary for the pull request.
 
-Exits with status 3 when the overlay needs attention (the patch doesn't
-apply, the kernel has the fix, Gentoo has no amd64 ebuild, a docs line is
-missing). The daily workflow then opens its pull request as a draft and
-fails the run.
+Exits with status 3 when the overlay needs attention (a patch doesn't apply,
+Portage can't prepare an ebuild, the package was removed, Gentoo has no
+amd64 ebuild, a docs line is missing). The daily workflow then opens its
+pull request as a draft and fails the run.
 
 Usage: scripts/gentoo_sources_bump.py [--gentoo DIR] [--dry-run] [--summary FILE]
 """
@@ -121,11 +131,19 @@ def keywords(text):
     return m.group(1).split() if m else []
 
 
-def newest(gentoo):
-    """Path of Gentoo's newest ebuild keyworded for amd64 (stable or ~), or None."""
-    ours = [p for p in (gentoo / CP).glob(f"{PN}-*.ebuild")
+def amd64_ebuilds(gentoo):
+    """Gentoo's ebuilds keyworded for amd64 (stable or ~)."""
+    return [p for p in (gentoo / CP).glob(f"{PN}-*.ebuild")
             if {ARCH, f"~{ARCH}"} & set(keywords(p.read_text()))]
-    return max(ours, key=lambda p: version_key(ebuild_pvr(p)), default=None)
+
+
+def pv_of(pvr):
+    return split_pvr(pvr)[0]
+
+
+def series(pv):
+    """'7.3.8' -> '7.3'."""
+    return ".".join(pv.split(".")[:2])
 
 
 def overlay_block(gentoo_name):
@@ -255,27 +273,51 @@ def port_patch(patch_text, tree, run):
 
 # --- Docs --------------------------------------------------------------------
 
-def update_docs(root, old_pvr, new_pvr, gentoo_name, run):
+FIXED_LINE = re.compile(r"^Gentoo versions with the fix: (.*)\.$", re.M)
+
+
+def read_fixed(pkg):
+    """Versions recorded as having the fix, or None if the line is missing."""
+    m = FIXED_LINE.search((pkg / "README.md").read_text())
+    if not m:
+        return None
+    return [] if m.group(1) == "none yet" else [v.strip() for v in m.group(1).split(",")]
+
+
+def known_fixed(fixed, pv):
+    """Whether a recorded version of the same series, at or below pv, has the fix."""
+    return any(series(f) == series(pv) and version_key(f) <= version_key(pv) for f in fixed or [])
+
+
+def update_docs(root, versions, added, retired, fixed, run):
+    """versions: the overlay's versions after the run, as {pvr: Gentoo ebuild name}."""
+    pvrs = sorted(versions, key=version_key)
     readme = root / "README.md"
     text = readme.read_text()
     row = re.compile(r"^(\| \[`" + re.escape(CP) + r"`\]\([^)]*\) \| )[^|]+( \|)", re.M)
-    text, n = row.subn(rf"\g<1>{new_pvr}\g<2>", text)
+    text, n = row.subn(rf"\g<1>{', '.join(pvrs)}\g<2>", text)
     if n != 1:
-        run.problem(f"README.md: no row for {CP} in the package table, its version was not updated")
+        run.problem(f"README.md: no row for {CP} in the package table, its versions were not updated")
     else:
         readme.write_text(text)
 
     doc = root / CP / "README.md"
     text = doc.read_text()
-    text, n = re.subn(r"^Current version: .*$",
-                      f"Current version: **{new_pvr}**, from Gentoo's `{gentoo_name}`.", text, flags=re.M)
+    current = ", ".join(f"**{v}** (from Gentoo's `{versions[v]}`)" for v in pvrs)
+    text, n = re.subn(r"^Current versions: .*$", lambda _: f"Current versions: {current}.", text, flags=re.M)
     if n != 1:
-        run.problem(f"{CP}/README.md: no 'Current version:' line, it was not updated")
-    if new_pvr != old_pvr and f"- **{new_pvr}:**" not in text:
-        entry = f"- **{new_pvr}:** Gentoo's `{gentoo_name}` with the patch, from the bump workflow.\n"
-        text, n = re.subn(r"^(## Changes\n\n)", rf"\g<1>{entry}", text, flags=re.M)
+        run.problem(f"{CP}/README.md: no 'Current versions:' line, it was not updated")
+    line = f"Gentoo versions with the fix: {', '.join(fixed) if fixed else 'none yet'}."
+    text, n = FIXED_LINE.subn(lambda _: line, text)
+    if n != 1 and fixed:
+        run.problem(f"{CP}/README.md: no 'Gentoo versions with the fix:' line, {', '.join(fixed)} not recorded")
+    entries = [f"- **{v}:** Gentoo's `{name}` with the patch, from the bump workflow.\n" for v, name in added]
+    entries += [f"- **{v}** retired: Gentoo removed `{PN}-{gentoo_pvr(v)}.ebuild`.\n" for v in retired]
+    entries = [e for e in entries if e not in text]
+    if entries:
+        text, n = re.subn(r"^(## Changes\n\n)", lambda m: m.group(1) + "".join(entries), text, flags=re.M)
         if n != 1:
-            run.problem(f"{CP}/README.md: no '## Changes' list, the new version was not added")
+            run.problem(f"{CP}/README.md: no '## Changes' list, the changes were not added")
     doc.write_text(text)
 
 
@@ -291,9 +333,9 @@ def remove_from_docs(root, run):
 
 # --- Main --------------------------------------------------------------------
 
-def write_summary(path, old, new, gentoo_name, status, run):
-    lines = ["| Package | Old | New | From Gentoo's | Patch |", "|---|---|---|---|---|",
-             f"| `{CP}` | {old or '-'} | {new or 'removed'} | `{gentoo_name or '-'}` | {status} |", ""]
+def write_summary(path, old, new, run):
+    lines = ["| Package | Before | After |", "|---|---|---|",
+             f"| `{CP}` | {', '.join(old) or '-'} | {', '.join(new) or 'removed'} |", ""]
     for n in run.notes:
         lines.append(f"- {n}")
     if run.problems:
@@ -305,96 +347,163 @@ def write_summary(path, old, new, gentoo_name, status, run):
     Path(path).write_text("\n".join(lines) + "\n")
 
 
+def patch_path(pkg, pv):
+    return pkg / "files" / f"{PN}-{pv}-{PATCH_NAME}"
+
+
 def bump(root, gentoo, dry_run, run, prepare=prepare_tree):
-    """Returns (old overlay version, new overlay version or None if removed,
-    Gentoo's ebuild name, patch status)."""
+    """Returns (overlay versions before, overlay versions after)."""
     pkg = root / CP
     ours = sorted(pkg.glob(f"{PN}-*.ebuild"), key=lambda p: version_key(ebuild_pvr(p)))
-    if len(ours) != 1:
-        raise SystemExit(f"expected one {PN} ebuild in the overlay, found {len(ours)}")
-    old_eb = ours[0]
-    old_pvr = ebuild_pvr(old_eb)
-    old_pv, _ = split_pvr(old_pvr)
+    if not ours:
+        raise SystemExit(f"no {PN} ebuild in the overlay")
+    before = [ebuild_pvr(p) for p in ours]
 
-    theirs = newest(gentoo)
-    if theirs is None:
+    theirs = amd64_ebuilds(gentoo)
+    if not theirs:
         run.problem(f"Gentoo has no {CP} ebuild keyworded for {ARCH}; nothing changed")
-        return old_pvr, old_pvr, None, "unchanged"
-    g_pvr = ebuild_pvr(theirs)
-    new_pvr = overlay_pvr(g_pvr)
-    new_pv, _ = split_pvr(new_pvr)
-    if version_key(new_pvr) < version_key(old_pvr):
-        run.problem(f"Gentoo's newest {ARCH} ebuild ({g_pvr}) is older than the overlay's base "
-                    f"({gentoo_pvr(old_pvr)}); nothing changed")
-        return old_pvr, old_pvr, theirs.name, "unchanged"
+        return before, before
+    by_pv = {}  # Gentoo's kernel version -> its newest revision's ebuild
+    for p in theirs:
+        pv = pv_of(ebuild_pvr(p))
+        if pv not in by_pv or version_key(ebuild_pvr(p)) > version_key(ebuild_pvr(by_pv[pv])):
+            by_pv[pv] = p
 
-    g_text = theirs.read_text()
-    try:
-        new_text = make_ebuild(g_text, theirs.name)
-    except ValueError as e:
-        run.problem(str(e))
-        return old_pvr, old_pvr, theirs.name, "unchanged"
+    fixed = read_fixed(pkg)
+    fixed_before = list(fixed or [])
+    versions = {}       # overlay pvr after the run -> Gentoo ebuild name
+    writes = {}         # path -> text
+    removes = []        # paths
+    added, retired = [], []
+    carried = sorted({series(pv_of(v)) for v in before}, key=version_key)
 
-    new_eb = pkg / f"{PN}-{new_pvr}.ebuild"
-    if new_pvr == old_pvr:
-        changed_files = sync_files(theirs.parent, pkg, dry_run)
-        if changed_files:
-            run.note(f"Gentoo changed files/: {', '.join(changed_files)}; the overlay's copies updated")
-        if old_eb.read_text() == new_text:
-            if not changed_files:
-                print(f"{CP}: {old_pvr} is up to date with Gentoo's {theirs.name}")
-            return old_pvr, old_pvr, theirs.name, "unchanged"
-        run.note(f"Gentoo changed {theirs.name}; {new_pvr} updated to match")
-        if not dry_run:
-            new_eb.write_text(new_text)
-        return old_pvr, new_pvr, theirs.name, "unchanged"
+    # 1. The overlay's versions: follow Gentoo's ebuild of the same kernel version
+    for eb in ours:
+        pvr = ebuild_pvr(eb)
+        pv = pv_of(pvr)
+        g = by_pv.get(pv)
+        if g is None:
+            older = [v for v in by_pv if series(v) == series(pv)]
+            if older and all(version_key(v) < version_key(pv) for v in older):
+                run.problem(f"Gentoo removed {PN}-{gentoo_pvr(pvr)}.ebuild but has only older {series(pv)} "
+                            f"versions ({', '.join(sorted(older, key=version_key))}); {pvr} is kept")
+                versions[pvr] = f"{PN}-{gentoo_pvr(pvr)}.ebuild"
+                continue
+            run.note(f"retired {pvr}: Gentoo removed {PN}-{gentoo_pvr(pvr)}.ebuild")
+            retired.append(pvr)
+            removes += [eb, patch_path(pkg, pv)]
+            continue
+        g_pvr = ebuild_pvr(g)
+        new_pvr = overlay_pvr(g_pvr)
+        if version_key(new_pvr) < version_key(pvr):
+            run.problem(f"Gentoo's {g.name} is older than the overlay's base for {pvr}; {pvr} is kept")
+            versions[pvr] = f"{PN}-{gentoo_pvr(pvr)}.ebuild"
+            continue
+        try:
+            new_text = make_ebuild(g.read_text(), g.name)
+        except ValueError as e:
+            run.problem(str(e))
+            versions[pvr] = f"{PN}-{gentoo_pvr(pvr)}.ebuild"
+            continue
+        versions[new_pvr] = g.name
+        if new_pvr == pvr:
+            if eb.read_text() != new_text:
+                run.note(f"Gentoo changed {g.name}; {pvr} updated to match")
+                writes[eb] = new_text
+        else:
+            run.note(f"new version {new_pvr} (Gentoo's {g_pvr}, was {pvr})")
+            added.append((new_pvr, g.name))
+            writes[pkg / f"{PN}-{new_pvr}.ebuild"] = new_text
+            removes.append(eb)
 
-    run.note(f"new version {new_pvr} (Gentoo's {g_pvr}, was {old_pvr})")
-    old_patch = pkg / "files" / f"{PN}-{old_pv}-{PATCH_NAME}"
-    new_patch = pkg / "files" / f"{PN}-{new_pv}-{PATCH_NAME}"
-    patch_text = old_patch.read_text()
-    status = "unchanged"
+    # 2. and 3. Versions to add: Gentoo's newest in each carried series, and a newer series
+    candidates = []
+    for s in carried:
+        in_series = [pv for pv in by_pv if series(pv) == s]
+        if not in_series:
+            continue
+        top = max(in_series, key=version_key)
+        mine = [pv_of(v) for v in before if series(pv_of(v)) == s]
+        if version_key(top) > version_key(max(mine, key=version_key)):
+            candidates.append((by_pv[top], max(mine, key=version_key)))
+    newest = max(by_pv, key=version_key)
+    newest_mine = max((pv_of(v) for v in before), key=version_key)
+    if series(newest) not in carried and version_key(newest) > version_key(newest_mine):
+        candidates.append((by_pv[newest], newest_mine))
 
-    if new_pv != old_pv:
+    for g, src_pv in candidates:
+        g_pvr = ebuild_pvr(g)
+        new_pvr = overlay_pvr(g_pvr)
+        g_pv = pv_of(g_pvr)
+        if known_fixed(fixed, g_pv):
+            print(f"{CP}: {g_pvr} is not added, Gentoo's {series(g_pv)} kernels have the fix from {fixed}")
+            continue
+        try:
+            new_text = make_ebuild(g.read_text(), g.name)
+        except ValueError as e:
+            run.problem(str(e))
+            continue
+        patch_text = patch_path(pkg, src_pv).read_text()
         with tempfile.TemporaryDirectory() as tmp:
             try:
-                tree = prepare(theirs, Path(tmp))
+                tree = prepare(g, Path(tmp))
             except RuntimeError as e:
                 run.patch_output = str(e)
-                run.problem(f"Portage couldn't prepare Gentoo's {theirs.name}, so the patch couldn't be tried")
-                return old_pvr, old_pvr, theirs.name, "unchanged"
+                run.problem(f"Portage couldn't prepare Gentoo's {g.name}, so the patch couldn't be tried")
+                continue
             status, ported = port_patch(patch_text, tree, run)
+        if status == "upstream":
+            run.note(f"Gentoo's {g_pvr} has the fix (the patch applies in reverse): not added, and recorded so "
+                     f"later {series(g_pv)} versions are skipped. Gentoo's own version is higher than the overlay's, "
+                     "so users get it; the overlay's older versions retire as Gentoo removes them")
+            fixed = sorted(set(fixed or []) | {g_pv}, key=version_key)
+            continue
+        run.note(f"new version {new_pvr} (Gentoo's {g_pvr})")
         if status == "ported":
-            patch_text = re.sub(rf"^Against {re.escape(PN)} {re.escape(old_pv)}\.$",
-                                f"Against {PN} {new_pv}.", ported, flags=re.M)
-            run.note(f"the patch applies to {new_pv} and was written again against it")
-        elif status == "upstream":
-            run.problem(f"the patch applies to {new_pv} in reverse: the kernel has the fix. The package is "
-                        "removed; remove its CI workflows, tests and docs before merging")
-            if not dry_run:
-                shutil.rmtree(pkg)
-                for entry in (root / "metadata" / "md5-cache" / CP.split("/")[0]).glob(f"{PN}-*"):
-                    entry.unlink()
-                remove_from_docs(root, run)
-            return old_pvr, None, theirs.name, "already upstream"
+            patch_text = re.sub(rf"^Against {re.escape(PN)} {re.escape(src_pv)}\.$",
+                                f"Against {PN} {g_pv}.", ported, flags=re.M)
+            run.note(f"the patch applies to {g_pv} and was written again against it")
         else:
-            run.problem(f"the patch doesn't apply to {new_pv}: port it to the new version "
-                        f"(files/{new_patch.name} is still the {old_pv} patch)")
+            run.problem(f"the patch doesn't apply to {g_pv}: port it to the new version "
+                        f"(files/{patch_path(pkg, g_pv).name} is still the {src_pv} patch)")
+        versions[new_pvr] = g.name
+        added.append((new_pvr, g.name))
+        writes[pkg / f"{PN}-{new_pvr}.ebuild"] = new_text
+        writes[patch_path(pkg, g_pv)] = patch_text
 
-    changed_files = sync_files(theirs.parent, pkg, dry_run)
+    after = sorted(versions, key=version_key)
+    if not after:
+        run.problem("Gentoo removed every version the overlay carries: the package is removed; "
+                    "remove its CI workflows, tests and docs before merging")
+        if not dry_run:
+            shutil.rmtree(pkg)
+            for entry in (root / "metadata" / "md5-cache" / CP.split("/")[0]).glob(f"{PN}-*"):
+                entry.unlink()
+            remove_from_docs(root, run)
+        return before, []
+
+    changed_files = sync_files(gentoo / CP, pkg, dry_run)
     if changed_files:
         run.note(f"files/ updated from Gentoo's: {', '.join(changed_files)}")
+    if fixed != fixed_before:
+        run.note(f"recorded Gentoo versions with the fix: {', '.join(fixed)}")
+    if fixed is None:
+        run.problem(f"{CP}/README.md: no 'Gentoo versions with the fix:' line")
     if not dry_run:
-        new_eb.write_text(new_text)
-        old_eb.unlink()
-        if new_patch != old_patch:
-            new_patch.write_text(patch_text)
-            old_patch.unlink()
-        cache = root / "metadata" / "md5-cache" / CP.split("/")[0] / f"{PN}-{old_pvr}"
-        if cache.exists():
-            cache.unlink()
-        update_docs(root, old_pvr, new_pvr, theirs.name, run)
-    return old_pvr, new_pvr, theirs.name, status
+        for path in removes:
+            if path not in writes and path.exists():
+                path.unlink()
+        for path, text in writes.items():
+            path.write_text(text)
+        cache = root / "metadata" / "md5-cache" / CP.split("/")[0]
+        for v in before:
+            if v not in versions and (cache / f"{PN}-{v}").exists():
+                (cache / f"{PN}-{v}").unlink()
+        if after != before or added or retired or fixed != fixed_before:
+            update_docs(root, versions, added, retired, fixed, run)
+    if after == before and not writes and not changed_files and fixed == fixed_before:
+        print(f"{CP}: {', '.join(after)} up to date with Gentoo's ebuilds")
+    return before, after
 
 
 def main(argv=None, root=ROOT, prepare=prepare_tree):
@@ -406,9 +515,9 @@ def main(argv=None, root=ROOT, prepare=prepare_tree):
     args = ap.parse_args(argv)
 
     run = Run()
-    old, new, gentoo_name, status = bump(root, args.gentoo, args.dry_run, run, prepare)
+    before, after = bump(root, args.gentoo, args.dry_run, run, prepare)
     if args.summary:
-        write_summary(args.summary, old, new, gentoo_name, status, run)
+        write_summary(args.summary, before, after, run)
     return 3 if run.problems else 0
 
 

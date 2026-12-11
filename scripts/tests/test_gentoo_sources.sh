@@ -6,11 +6,12 @@
 #
 #   setup            Portage settings: the overlay, ~amd64 for it, prebuilt
 #                    packages, and the tools a kernel build needs
-#   drift            the ebuild is still Gentoo's ebuild plus the overlay's
-#                    two changes (KEYWORDS and PATCHES+=), and files/ holds
-#                    Gentoo's files plus the patch; needs only Gentoo's
-#                    repository (GENTOO, default /var/db/repos/gentoo)
-#   resolve          emerge picks the overlay's version over Gentoo's
+#   drift            every overlay ebuild is still Gentoo's ebuild of that
+#                    version plus the overlay's two changes (KEYWORDS and
+#                    PATCHES+=), and files/ holds Gentoo's files plus one
+#                    patch per version; needs only Gentoo's repository
+#                    (GENTOO, default /var/db/repos/gentoo)
+#   resolve          emerge picks the overlay's newest version over Gentoo's
 #   install          emerge it; the patch must apply
 #   check-installed  the installed tree comes from the overlay and has the fix
 #   compile          configure the installed tree for amdgpu (out of tree, in
@@ -22,8 +23,9 @@
 #   test_gentoo_sources.sh all    everything above, in order
 #
 # OVERLAY is the overlay checkout (default: the repository this script is in).
-# The version under test is the overlay's only gentoo-sources ebuild. Its
-# revision is Gentoo's plus 100 (see scripts/gentoo_sources_bump.py).
+# The overlay can carry several gentoo-sources versions, each Gentoo's
+# revision plus 100 (see scripts/gentoo_sources_bump.py). drift checks all of
+# them; the other phases install and check the newest, which emerge picks.
 set -euo pipefail
 
 OVERLAY=${OVERLAY:-$(cd "$(dirname "$0")/../.." && pwd)}
@@ -37,22 +39,30 @@ ISM=drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_ism.c
 shopt -s nullglob
 ebuilds=("$OVERLAY/$CP/$PN"-*.ebuild)
 shopt -u nullglob
-if [[ ${#ebuilds[@]} -ne 1 ]]; then
-	echo "::error::expected one $PN ebuild in $OVERLAY/$CP, found ${#ebuilds[@]}"
+if [[ ${#ebuilds[@]} -eq 0 ]]; then
+	echo "::error::no $PN ebuild in $OVERLAY/$CP"
 	exit 1
 fi
-OVERLAY_EB=${ebuilds[0]}
-PVR=$(basename "$OVERLAY_EB" .ebuild); PVR=${PVR#"$PN"-}   # 7.3.8-r100
-PV=${PVR%-r*}                                             # 7.3.8
-REV=${PVR##*-r}                                           # 100
-if [[ $PVR != *-r* || $REV -lt 100 ]]; then
-	echo "::error::$PN-$PVR: the overlay's revision must be Gentoo's plus 100"
-	exit 1
-fi
-if [[ $REV -eq 100 ]]; then GENTOO_PVR=$PV; else GENTOO_PVR=$PV-r$((REV - 100)); fi
-PATCH=$PN-$PV-amdgpu-cursor-idle.patch
-# kernel-2.eclass puts the revision into the kernel's name
-TREE=/usr/src/linux-$PV-gentoo-r$REV
+# Oldest first, newest last
+mapfile -t ebuilds < <(printf '%s\n' "${ebuilds[@]}" | sort -V)
+
+# Sets PVR, PV, REV, GENTOO_PVR, PATCH and TREE for an overlay ebuild
+version_of() {
+	PVR=$(basename "$1" .ebuild); PVR=${PVR#"$PN"-}   # 7.3.8-r100
+	PV=${PVR%-r*}                                     # 7.3.8
+	REV=${PVR##*-r}                                   # 100
+	if [[ $PVR != *-r* || $REV -lt 100 ]]; then
+		echo "::error::$PN-$PVR: the overlay's revision must be Gentoo's plus 100"
+		exit 1
+	fi
+	if [[ $REV -eq 100 ]]; then GENTOO_PVR=$PV; else GENTOO_PVR=$PV-r$((REV - 100)); fi
+	PATCH=$PN-$PV-amdgpu-cursor-idle.patch
+	# kernel-2.eclass puts the revision into the kernel's name
+	TREE=/usr/src/linux-$PV-gentoo-r$REV
+}
+for eb in "${ebuilds[@]}"; do version_of "$eb"; done   # checks every name
+OVERLAY_EB=${ebuilds[-1]}
+version_of "$OVERLAY_EB"
 
 failures=0
 t_pass() { echo "  ok: $*"; }
@@ -97,21 +107,26 @@ phase_setup() {
 # the overlay's files/ must hold Gentoo's files unchanged plus the patch. If
 # this fails, Gentoo changed its package: run the bump script.
 phase_drift() {
-	local gentoo_eb=$GENTOO/$CP/$PN-$GENTOO_PVR.ebuild f name
-	if [[ ! -f $gentoo_eb ]]; then
-		t_fail "Gentoo no longer has $PN-$GENTOO_PVR.ebuild: run scripts/gentoo_sources_bump.py"
-		finish
-	fi
+	local eb gentoo_eb f name patches=()
 	strip() { sed -e '/^KEYWORDS=/d' -e '/^# Overlay:/,/^)$/d' "$1" | cat -s; }
-	if diff -u <(strip "$gentoo_eb") <(strip "$OVERLAY_EB"); then
-		t_pass "$PN-$PVR is Gentoo's $PN-$GENTOO_PVR.ebuild plus KEYWORDS and PATCHES+="
-	else
-		t_fail "Gentoo's $PN-$GENTOO_PVR.ebuild changed (diff above): run scripts/gentoo_sources_bump.py"
-	fi
-	t_check "KEYWORDS is ~amd64" grep -qx 'KEYWORDS="~amd64"' "$OVERLAY_EB"
-	# shellcheck disable=SC2016 # the ebuild's text, not expanded here
-	t_check "PATCHES+= names files/$PATCH" grep -qF '"${FILESDIR}"/${P}-amdgpu-cursor-idle.patch' "$OVERLAY_EB"
-	t_check "files/$PATCH exists" test -s "$OVERLAY/$CP/files/$PATCH"
+	for eb in "${ebuilds[@]}"; do
+		version_of "$eb"
+		patches+=("$PATCH")
+		gentoo_eb=$GENTOO/$CP/$PN-$GENTOO_PVR.ebuild
+		if [[ ! -f $gentoo_eb ]]; then
+			t_fail "Gentoo no longer has $PN-$GENTOO_PVR.ebuild: run scripts/gentoo_sources_bump.py"
+			continue
+		fi
+		if diff -u <(strip "$gentoo_eb") <(strip "$eb"); then
+			t_pass "$PN-$PVR is Gentoo's $PN-$GENTOO_PVR.ebuild plus KEYWORDS and PATCHES+="
+		else
+			t_fail "Gentoo's $PN-$GENTOO_PVR.ebuild changed (diff above): run scripts/gentoo_sources_bump.py"
+		fi
+		t_check "$PN-$PVR: KEYWORDS is ~amd64" grep -qx 'KEYWORDS="~amd64"' "$eb"
+		# shellcheck disable=SC2016 # the ebuild's text, not expanded here
+		t_check "$PN-$PVR: PATCHES+= names files/$PATCH" grep -qF '"${FILESDIR}"/${P}-amdgpu-cursor-idle.patch' "$eb"
+		t_check "files/$PATCH exists" test -s "$OVERLAY/$CP/files/$PATCH"
+	done
 	for f in "$GENTOO/$CP"/files/*; do
 		[[ -e $f ]] || continue
 		name=$(basename "$f")
@@ -119,7 +134,8 @@ phase_drift() {
 	done
 	for f in "$OVERLAY/$CP"/files/*; do
 		name=$(basename "$f")
-		[[ $name == "$PATCH" || -e $GENTOO/$CP/files/$name ]] || t_fail "files/$name is neither Gentoo's nor the overlay's patch"
+		[[ " ${patches[*]} " == *" $name "* || -e $GENTOO/$CP/files/$name ]] \
+			|| t_fail "files/$name is neither Gentoo's nor the patch of an overlay version"
 	done
 	finish
 }
