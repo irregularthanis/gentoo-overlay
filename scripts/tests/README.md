@@ -199,7 +199,7 @@ Builds [`xfce-base/xfce4-settings`](../../xfce-base/xfce4-settings/README.md) an
 
 | Step | What is checked |
 |---|---|
-| Set up Portage | The overlay, `~amd64` for it, the desktop profile (its USE flags match more of Gentoo's prebuilt GTK packages), prebuilt dependencies, and the USE flags of the machine the patch was tested on (`X`, no `wayland`) |
+| Set up Portage | The overlay, `~amd64` for it, the desktop profile (its USE flags match more of Gentoo's prebuilt GTK packages), prebuilt dependencies, the USE flags of the machine the patch was tested on (`X`, no `wayland`), and `dev-util/glib-utils`. Gentoo's ebuild doesn't list `glib-utils`, but the build needs its `glib-mkenums`; desktop systems have it installed already, a bare stage3 doesn't |
 | The ebuild is Gentoo's plus the patch (`drift`) | Gentoo's ebuild without its `KEYWORDS` line is the overlay's ebuild without its `KEYWORDS` line and its `# Overlay:` comment and `PATCHES` block. Fails with the difference when Gentoo changes its ebuild, and with a message when Gentoo drops that version |
 | emerge picks the overlay's version (`resolve`) | `emerge --pretend` resolves `xfce-base/xfce4-settings` to the overlay's version, `::irregularthanis`, over Gentoo's |
 | Build (`build`) | `emerge` builds it, and the build log shows the patch being applied |

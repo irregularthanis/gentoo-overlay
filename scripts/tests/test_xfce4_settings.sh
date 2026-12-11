@@ -86,6 +86,13 @@ phase_setup() {
 	echo "$CP X -wayland -colord -upower -libcanberra libnotify xklavier input_devices_libinput" \
 		> /etc/portage/package.use/xfce4-settings
 	eselect profile show
+
+	# Gentoo's ebuild doesn't list dev-util/glib-utils, but the build runs its
+	# glib-mkenums: the generated enum files in the release depend on the
+	# Makefile, which configure always writes again. Desktop systems have it
+	# installed already; a bare stage3 doesn't. The overlay's ebuild stays
+	# Gentoo's, so install it here.
+	emerge --oneshot --noreplace dev-util/glib-utils
 }
 
 # Gentoo's ebuild with KEYWORDS and the overlay's comment and PATCHES block
