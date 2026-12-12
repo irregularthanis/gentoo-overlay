@@ -17,6 +17,8 @@ overlaps. Outputs sharing an origin no longer count as overlapping, unless
 one of them is the output being dragged, so a drag still can't mirror an
 output by accident.
 
+Upstream merge request: https://gitlab.xfce.org/xfce/xfce4-settings/-/merge_requests/233
+
 Against xfce4-settings 4.20.5.
 
 diff --git a/common/resources/display-dialog.glade b/common/resources/display-dialog.glade
