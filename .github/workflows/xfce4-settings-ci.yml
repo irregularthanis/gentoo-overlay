@@ -1,7 +1,8 @@
 name: xfce4-settings CI
 
 # Tests, pkgcheck and a build of xfce-base/xfce4-settings, Gentoo's ebuild plus
-# the "Mirror of" patch. Runs when the package, its scripts or its workflows
+# the "Mirror of" patch, and UI tests of the display settings on X11 and
+# Wayland, stock against patched (scripts/tests/xfce4-settings-ui). Runs when the package, its scripts or its workflows
 # change; the bump workflow also starts it on its pull request.
 
 on:
@@ -16,6 +17,7 @@ on:
       - "scripts/ci-manifest.sh"
       - "scripts/tests/test_xfce4_settings.sh"
       - "scripts/tests/test_xfce4_settings_bump.py"
+      - "scripts/tests/xfce4-settings-ui/**"
       - ".github/workflows/xfce4-settings-*.yml"
   pull_request:
     paths:
@@ -27,6 +29,7 @@ on:
       - "scripts/ci-manifest.sh"
       - "scripts/tests/test_xfce4_settings.sh"
       - "scripts/tests/test_xfce4_settings_bump.py"
+      - "scripts/tests/xfce4-settings-ui/**"
       - ".github/workflows/xfce4-settings-*.yml"
   workflow_dispatch:
 
@@ -50,6 +53,9 @@ jobs:
 
       - name: shellcheck
         run: shellcheck scripts/tests/test_xfce4_settings.sh
+
+      - name: shellcheck (UI tests, warnings and errors)
+        run: shellcheck -S warning scripts/tests/xfce4-settings-ui/*.sh
 
   pkgcheck:
     name: pkgcheck
@@ -105,3 +111,46 @@ jobs:
       - name: Check the installed dialog
         if: "!cancelled() && steps.build.outcome == 'success'"
         run: bash "$T" check-installed
+
+  # The display settings dialog driven through the accessibility bus, in Xorg's
+  # dummy driver and in labwc's headless backend: stock 4.20.x against the
+  # tarball plus the overlay's patch. Fails when a check fails on patched;
+  # stock's results are the baseline. Logs and screenshots are uploaded.
+  ui-x11:
+    name: UI tests (X11)
+    # Builds the package twice, so only for pull requests and manual runs
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build stock and patched, run the X11 cases
+        run: bash scripts/tests/xfce4-settings-ui/ci.sh x11
+
+      - name: Upload logs and screenshots
+        if: "!cancelled()"
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-x11-results
+          path: scripts/tests/xfce4-settings-ui/results/
+          if-no-files-found: ignore
+
+  ui-wayland:
+    name: UI tests (Wayland)
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build stock and patched, run the Wayland cases
+        run: bash scripts/tests/xfce4-settings-ui/ci.sh wayland
+
+      - name: Upload logs
+        if: "!cancelled()"
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-wayland-results
+          path: scripts/tests/xfce4-settings-ui/results/
+          if-no-files-found: ignore

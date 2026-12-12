@@ -133,9 +133,9 @@ The package's [CI](../../.github/workflows/xfce4-settings-ci.yml) runs when the 
 - pkgcheck.
 - `scripts/tests/test_xfce4_settings.sh`, in Gentoo's stage3 container, on pull requests and manual runs. It checks that the ebuild is still Gentoo's apart from the two changes above, that `emerge` picks it over Gentoo's version, that the patch applies and the package builds, that the installed dialog has the **Mirror of:** row in its own row of the settings grid and no **Mirror displays** checkbox, and that the installed `xfsettingsd` has the new-display mirroring.
 
-Details: [scripts/tests/README.md](../../scripts/tests/README.md#xfce4-settings).
+- The UI tests, on pull requests and manual runs: the dialog on virtual displays, Xorg's dummy driver with three or four outputs and labwc's headless backend with three, driven through the accessibility bus and dragged in its layout. The cases cover mirroring two or three displays, stopping, restoring, dragging mirrored groups, restarting `xfsettingsd`, new displays with "Mirror" and "Extend", and the quick-setup popup, each against stock 4.20.5 and the patched build. See [the cases](../../scripts/tests/xfce4-settings-ui/README.md).
 
-The behaviour was tested with virtual displays: Xorg's dummy driver with three or four outputs, and labwc's headless backend with three, driving the dialog through the accessibility bus and dragging in its layout. The cases cover mirroring two or three displays, stopping, restoring, dragging mirrored groups, restarting `xfsettingsd`, and new displays with "Mirror" and "Extend", each against stock 4.20.5 and the previous version of this patch.
+Details: [scripts/tests/README.md](../../scripts/tests/README.md#xfce4-settings).
 
 The first version was tested by hand on X11 with three outputs: an Elgato capture card on HDMI mirroring a Samsung monitor, with a rotated BenQ monitor extended beside them. This version: by hand on the same desktop on 2026-12-12, mirroring, stopping, dragging the mirrored pair, reopening the dialog, and the quick setup's Mirror and Extend.
 

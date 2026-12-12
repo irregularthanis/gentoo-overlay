@@ -10,6 +10,7 @@
 - [xfce4-settings](#xfce4-settings)
   - [test_xfce4_settings_bump.py](#test_xfce4_settings_bumppy)
   - [test_xfce4_settings.sh](#test_xfce4_settingssh)
+  - [UI tests](#ui-tests)
 - [openrgb-plugin-effects](#openrgb-plugin-effects)
   - [test_openrgb_plugin_effects_bump.py](#test_openrgb_plugin_effects_bumppy)
   - [test_openrgb_plugin_effects.sh](#test_openrgb_plugin_effectssh)
@@ -50,7 +51,8 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | `test_xfce4_settings_bump.py` | ✅ | ✅ |
 | `test_xfce4_settings.sh drift` (the ebuild is Gentoo's plus the patch) | ✅ pull requests and manual runs | ✅ |
 | `test_xfce4_settings.sh` build (emerge picks it, build, installed dialog) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
-| shellcheck (`test_xfce4_settings.sh`) | ✅ | |
+| shellcheck (`test_xfce4_settings.sh`, the UI tests' scripts) | ✅ | |
+| UI tests, X11 and Wayland, stock against patched (`xfce4-settings-ui/ci.sh`) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
 | pkgcheck (overriding Gentoo's package allowed, see below) | ✅ | ✅ |
 
 **openrgb-plugin-effects**
@@ -89,6 +91,8 @@ shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh 
 python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py -v
 scripts/tests/test_xfce4_settings.sh drift
 shellcheck scripts/tests/test_xfce4_settings.sh
+shellcheck -S warning scripts/tests/xfce4-settings-ui/*.sh
+scripts/tests/xfce4-settings-ui/ci.sh x11   # Docker; also: wayland
 
 # openrgb-plugin-effects
 python3 -m unittest discover -s scripts/tests -p test_openrgb_plugin_effects_bump.py -v
@@ -248,7 +252,7 @@ Builds [`xfce-base/xfce4-settings`](../../xfce-base/xfce4-settings/README.md) an
 | Build (`build`) | `emerge` builds it, and the build log shows the patch being applied |
 | Check the installed dialog (`check-installed`) | The installed package comes from the overlay. The dialog's layout, extracted from `/usr/bin/xfce4-display-settings` with `gresource`, has the **Mirror _of:** label and its combo box, the label's shortcut opens the combo box, both share a row below **Reflection** with **Apply** below them, no two widgets share a cell of the grid, and the **Mirror displays** checkbox is gone. `/usr/bin/xfsettingsd` has the code that mirrors a new output onto an existing mirror (its debug message) |
 
-It doesn't open the dialog or test mirroring, which needs several real displays. That was tested by hand; see the [package README](../../xfce-base/xfce4-settings/README.md#tests).
+It doesn't open the dialog or test mirroring: the [UI tests](#ui-tests) do.
 
 To run it by hand, use a container you delete afterwards:
 
@@ -256,6 +260,10 @@ To run it by hand, use a container you delete afterwards:
 docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
   bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_xfce4_settings.sh all'
 ```
+
+### UI tests
+
+[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`.
 
 ## openrgb-plugin-effects
 
