@@ -11,10 +11,10 @@
                                   the way main.c paints it; the layout's total
                                   size is read from xrandr
   ui.py buttons                   list every showing button of the application
-  ui.py radio <n> [state]         press the nth showing radio button (0-based; the
-                                  quick-setup popup's are unnamed: 0 only display 1,
-                                  1 mirror, 2 extend, 3 only display 2), or with
-                                  "state" print whether it is sensitive and checked
+  ui.py radio <text> [state]      press the quick-setup popup's radio button above
+                                  the label or combo box containing <text> ("Mirror",
+                                  "Extend", "Only DUMMY0"), or with "state" print
+                                  whether it is sensitive and checked
 """
 import sys, time
 import gi
@@ -120,8 +120,19 @@ elif cmd == "click":
         sys.exit(f"nothing named '{sys.argv[2]}'")
     n.get_action_iface().do_action(0)
 elif cmd == "radio":
-    radios = [n for n, _ in walk(app()) if n.get_role_name() == "radio button" and showing(n)]
-    n = radios[int(sys.argv[2])]
+    # The quick-setup popup's radio buttons have no names: each is found by
+    # the label or combo box under it, at the same x
+    showing_nodes = [n for n, _ in walk(app()) if showing(n)]
+    under = [n for n in showing_nodes if n.get_role_name() in ("label", "combo box")
+             and sys.argv[2].lower() in n.get_name().lower()]
+    if not under:
+        sys.exit(f"no label or combo box '{sys.argv[2]}'")
+    x = under[0].get_extents(Atspi.CoordType.SCREEN).x
+    radios = [n for n in showing_nodes if n.get_role_name() == "radio button"
+              and n.get_extents(Atspi.CoordType.SCREEN).x == x]
+    if not radios:
+        sys.exit(f"no radio button above '{sys.argv[2]}'")
+    n = radios[0]
     if len(sys.argv) > 3:
         st = n.get_state_set()
         print(("sensitive" if st.contains(Atspi.StateType.SENSITIVE) else "insensitive") + " " +

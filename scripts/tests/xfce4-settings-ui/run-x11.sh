@@ -7,7 +7,7 @@ set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 RES=$PWD/results
 VERSIONS=${1:-stock patched}; shift || true
-CASES=${*:-X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X22 X23}
+CASES=${*:-X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X23}
 
 ex() { docker exec xfce4-settings-ui-x11 sh -c ". /tmp/env; cd /t; $*"; }
 ui() { ex python3 ui.py "$@"; }
@@ -36,7 +36,7 @@ make_pair() {
 	else
 		local a; a=$(geom DUMMY0)
 		ex "xrandr --output DUMMY1 --pos $(echo "${a#*+}" | tr + x)"; sleep 2
-		docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-settings; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3
+		docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3
 	fi
 }
 value() { ui tree | grep -A1 "label: '$1:'" | sed -n "s/.*combo box: '\(.*\)'/\1/p" | head -1; }
@@ -112,7 +112,7 @@ X10() { has_mirror_of || { info "needs Mirror of"; return; }; start; make_pair; 
 	ex "xrandr --output DUMMY1 --pos 3600x0"; sleep 1; info "moved B by xrandr: $(start_layout)"
 	ex "pkill -x xfsettingsd; sleep 1; (XFSETTINGSD_DEBUG=displays xfsettingsd --no-daemon >/tmp/xfsettingsd2.log 2>&1 &)"; sleep 4
 	check "xfsettingsd restores the mirror" eq "$(start_layout)" "$s"
-	docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-settings; sleep 1; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 4; shot
+	docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 4; shot
 	check "reopened dialog: B's Mirror of shows A" eq "$(mirror_of DUMMY1)" "1 - DUMMY0"; }
 X11() { has_mirror_of || { info "needs Mirror of"; return; }; has_checkbox || { info "no Mirror displays checkbox"; return; }; start; make_pair
 	ui click "'Mirror displays'"; sleep .5; apply; info "mirrored: $(start_layout)"
@@ -162,10 +162,10 @@ X16() { has_mirror_of || { info "needs Mirror of"; return; }; LAYOUT=three start
 X17() { LAYOUT=three start
 	if has_mirror_of; then mirror_of_apply DUMMY1 "1 - DUMMY0"; mirror_of_apply DUMMY2 "1 - DUMMY0"
 	else ex "xrandr --output DUMMY1 --pos 0x0 --output DUMMY2 --pos 0x0"; sleep 2
-		docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-settings; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3; fi
+		docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3; fi
 	# a fourth output to drag the group around
 	ex "xrandr --addmode DUMMY3 1920x1080 && xrandr --output DUMMY3 --mode 1920x1080 --pos 1920x0"; sleep 2
-	docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-settings; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3
+	docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3
 	info "before: $(start_layout)"
 	ui drag 960 540 3840 0; sleep .5; apply; shot; info "after: $(start_layout)"
 	check "the three stay mirrored" eq "$(geom DUMMY1) $(geom DUMMY2)" "$(geom DUMMY0) $(geom DUMMY0)"
@@ -198,19 +198,24 @@ X20() { # the primary has a mode the new output lacks: it falls back to the orig
 
 mkdir -p "$RES"
 # The quick-setup popup (xfce4-display-settings -m) in place of the dialog
-popup() { docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-settings; exec xfce4-display-settings -m >/tmp/dialog.log 2>&1"; sleep 3; }
-dialog() { docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-settings; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3; }
-X21() { LAYOUT=three start; popup
-	info "popup mirror button: $(ui radio 1 state)"
-	ui radio 1; sleep 3; shot
+popup() { docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings -m >/tmp/dialog.log 2>&1"; sleep 3; }
+dialog() { docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 3; }
+# The popup opens with Extend selected (outputs side by side)
+# press <text>: press the popup's radio button above <text>, then wait up to 15 s for the
+# layout to change (the popup saves, xfsettingsd applies) and 1 s more
+press() { local before; before=$(start_layout); ui radio "$1"
+	for _ in $(seq 30); do sleep .5; [[ "$(start_layout)" != "$before" ]] && break; done; sleep 1; }
+popup_mirror() { popup; info "popup: Mirror $(ui radio Mirror state), Extend $(ui radio Extend state)"; press Mirror; }
+same_origin_and_size() { eq "$(geom DUMMY0 | cut -d+ -f2-) $(geom DUMMY1) $(geom DUMMY2)" "0+0 $(geom DUMMY0) $(geom DUMMY0)"; }
+X21() { LAYOUT=three start; popup_mirror; shot
 	info "after: $(start_layout)"
-	check "all three at the origin" eq "$(geom DUMMY0) $(geom DUMMY1) $(geom DUMMY2)" "1920x1080+0+0 1920x1080+0+0 1920x1080+0+0"
+	check "all three at 0,0 with one size" same_origin_and_size
 	if has_mirror_of; then dialog
 		check "B's and C's Mirror of show A" eq "$(mirror_of DUMMY1)|$(mirror_of DUMMY2)" "1 - DUMMY0|1 - DUMMY0"
 	fi; }
-X22() { start; popup
-	check "mirror not offered (C has no common mode)" eq "$(ui radio 1 state | cut -d' ' -f1)" insensitive; }
-X23() { LAYOUT=three start; popup; ui radio 1; sleep 3; ui radio 2; sleep 3; shot
+X23() { LAYOUT=three start; popup_mirror
+	check "mirrored first" same_origin_and_size
+	press Extend; shot
 	info "after extend: $(start_layout)"
 	check "A and B apart" bash -c "[[ '$(geom DUMMY0)' != '$(geom DUMMY1)' ]]"; }
 

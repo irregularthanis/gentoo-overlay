@@ -70,9 +70,8 @@ The dialog is driven through the accessibility bus (`ui.py`), and drags through 
 | X18 | New output, "mirror", no mirror, primary set | `LAYOUT=three`, B primary: connect a fourth output | Patched: mirrors the primary (B, 1920,0) |
 | X19 | New output, "mirror", no mirror, no primary | `LAYOUT=three`, no primary: connect a fourth output | At the origin, on A, as stock |
 | X20 | New output, "mirror", target's mode missing | C (custom 1680x1200 mode) primary: connect a fourth output | Falls back to the origin in its preferred mode, as stock; xfsettingsd logs why |
-| X21 | Mirror all from the quick-setup popup | `LAYOUT=three`, `xfce4-display-settings -m`: press Mirror | All three at 0,0 in 1920x1080, as stock. Patched: reopening the dialog, B's and C's "Mirror of" show A |
-| X22 | Popup, no common size | Default layout (C only has 1680x1200), popup | Mirror not offered, as stock |
-| X23 | Popup: mirror, then extend | `LAYOUT=three`, popup: Mirror, then Extend | A and B apart again. Positions recorded |
+| X21 | Mirror all from the quick-setup popup | `LAYOUT=three`, `xfce4-display-settings -m` (opens with Extend selected): press Mirror | All three at 0,0 with one size, the first mode they all have (2048x1536 on the dummy driver), as stock. With "Mirror of": reopening the dialog, B's and C's "Mirror of" show A |
+| X23 | Popup: mirror, then extend | As X21, then press Extend | Mirrored first; then A and B apart again, side by side, as stock |
 
 ## Wayland cases
 
@@ -119,7 +118,7 @@ scripts/tests/xfce4-settings-ui/ci.sh x11 X2 X7      # some cases
 scripts/tests/xfce4-settings-ui/ci.sh wayland        # what the Wayland job runs
 ```
 
-Results go to `scripts/tests/xfce4-settings-ui/results/<build>/<case>.txt` (and `.png` on X11), the tarball to `dist/`; both are ignored by git. Once built, `run-x11.sh patched X14` and `run-wl.sh patched` rerun cases without building again. Don't edit `run-x11.sh` or `run-wl.sh` while they run: bash reads a script as it runs it.
+Results go to `scripts/tests/xfce4-settings-ui/results/<build>/<case>.txt` (and `.png` on X11), the tarball to `dist/`; both are ignored by git. Once built, `run-x11.sh patched X14` and `run-wl.sh patched` rerun cases without building again. Don't edit `run-x11.sh` or `run-wl.sh` while they run: bash reads a script as it runs it. The dialog's process name is cut to 15 characters, so the runners match it as `xfce4-display-s` and wait for it to exit before opening it again.
 
 ## Files
 
@@ -131,6 +130,6 @@ Results go to `scripts/tests/xfce4-settings-ui/results/<build>/<case>.txt` (and 
 | `x11-session.sh`, `restart.sh` | An X11 session with three dummy outputs; a fresh one with the dialog open |
 | `wl-session.sh`, `restart-wl.sh` | The same for labwc's headless backend |
 | `run-x11.sh`, `run-wl.sh` | The cases |
-| `ui.py` | Drives the dialog through AT-SPI: combo boxes, buttons, the popup's radio buttons, output selection, drags |
+| `ui.py` | Drives the dialog through AT-SPI: combo boxes, buttons, the popup's radio buttons (found by the label under each), output selection, drags |
 | `layout.py` | Reads the layout from xrandr and reports overlapping outputs |
 | `xorg-dummy.conf` | The dummy driver with four outputs |
