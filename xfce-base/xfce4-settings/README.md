@@ -137,7 +137,7 @@ Details: [scripts/tests/README.md](../../scripts/tests/README.md#xfce4-settings)
 
 The behaviour was tested with virtual displays: Xorg's dummy driver with three or four outputs, and labwc's headless backend with three, driving the dialog through the accessibility bus and dragging in its layout. The cases cover mirroring two or three displays, stopping, restoring, dragging mirrored groups, restarting `xfsettingsd`, and new displays with "Mirror" and "Extend", each against stock 4.20.5 and the previous version of this patch.
 
-The first version was tested by hand on X11 with three outputs: an Elgato capture card on HDMI mirroring a Samsung monitor, with a rotated BenQ monitor extended beside them. This version: by hand on the same desktop, pending.
+The first version was tested by hand on X11 with three outputs: an Elgato capture card on HDMI mirroring a Samsung monitor, with a rotated BenQ monitor extended beside them. This version: by hand on the same desktop on 2026-12-12, mirroring, stopping, dragging the mirrored pair, reopening the dialog, the quick setup's Mirror and Extend, and reconnecting the capture card with "Mirror" chosen for new displays.
 
 ## Changes
 
