@@ -107,7 +107,19 @@ Remove that mask if the overlay drops the package.
 
 ## Upstream
 
-The request is [xfce4-settings#241](https://gitlab.xfce.org/xfce/xfce4-settings/-/work_items/241): "I have 4 displays, I only want 2 of them to show the same content". It has been open since 2020. A merge request to Xfce is planned, against Xfce's current development branch. Once a release with the change is stable in Gentoo, the daily workflow opens the pull request that removes this package.
+The request is [xfce4-settings#241](https://gitlab.xfce.org/xfce/xfce4-settings/-/work_items/241): "I have 4 displays, I only want 2 of them to show the same content". It had been open since 2020.
+
+The change is proposed upstream as [xfce4-settings!233](https://gitlab.xfce.org/xfce/xfce4-settings/-/merge_requests/233), against Xfce's development branch (`master`, the 4.21 series):
+
+| | |
+|---|---|
+| Status | Open, ready for review, no review yet (checked 2026-12-11) |
+| Upstream CI | Passes: gcc and clang builds, clang-format, dist |
+| Tested | X11, Xfce 4.20.5 on Gentoo, RX 9070 XT, three displays with an Elgato HD60 X capture card mirroring the main monitor; the MR lists the full system. Not tested on Wayland |
+
+The MR's commit is this patch rebased on `master`, where it applied without changes. Review may still change it.
+
+Once a release with the change is stable in Gentoo, the daily workflow notices that this patch applies in reverse and opens the pull request that removes this package. If review changed the code, the patch may simply stop applying instead; that gives a draft pull request too, and the package is then removed by hand (see [AGENTS.md](../../AGENTS.md#retiring-a-package)).
 
 ## Tests
 

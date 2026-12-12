@@ -1,6 +1,6 @@
 # `sys-kernel/gentoo-sources`
 
-Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is accepted upstream and on its way to mainline Linux. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's kernels automatically, series by series.
+Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is in mainline Linux, first in 7.4-rc7, and marked for the stable kernels. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's kernels automatically, series by series.
 
 Current versions: **7.3.8-r100** (from Gentoo's `gentoo-sources-7.3.8.ebuild`).
 
@@ -34,14 +34,16 @@ The patch file is the `amdgpu_dm_ism.c` part of the upstream commit, without its
 
 ## Upstream
 
-The fix is on its way upstream. Reviewed by Leo Li (AMD) and applied by Alex Deucher, it is in:
+The fix is in mainline Linux. Reviewed by Leo Li (AMD) and applied by Alex Deucher:
 
-| Tree | Commit |
+| Tree | Status (checked 2026-12-11) |
 |---|---|
-| AMD's `drm-next` (agd5f), headed for mainline | [`712a9f853a44`](https://gitlab.freedesktop.org/agd5f/linux/-/commit/712a9f853a44510de019e784e8ef272fabe9a46a) |
+| Mainline | Merged on 2026-12-11 as [`7b7139e470ec`](https://github.com/torvalds/linux/commit/7b7139e470ec9e4d9901ba252c2e2bee22f5dbcb), in Dave Airlie's `drm-fixes-2026-12-12` pull, after 7.4-rc6. First release: 7.4-rc7, then 7.4 |
+| Stable (7.3.y) | Not yet: not in `linux-7.3.y` (newest release 7.3.8) and not in the stable queue. The mainline commit carries `Cc: stable@vger.kernel.org` and a `Fixes:` tag, which ask the stable maintainers to backport it |
+| AMD's `drm-next` (agd5f) | [`712a9f853a44`](https://gitlab.freedesktop.org/agd5f/linux/-/commit/712a9f853a44510de019e784e8ef272fabe9a46a), the commit the mainline one was cherry-picked from |
 | `amd-staging-drm-next` | `c0819c15b0e8` |
 
-It is not in a mainline or stable release yet (checked 2026-12-11). The commit carries a `Fixes:` tag for the ISM commit, so stable kernels may pick it up too.
+Gentoo's gentoo-sources 7.3.8 doesn't have it, so this package still carries it. When a stable 7.3.y with the backport reaches Gentoo, or a 7.4 kernel does, the daily workflow finds the patch applies in reverse and records that version in the "Gentoo versions with the fix" line above.
 
 - Bug report: [drm/amd#6115](https://gitlab.freedesktop.org/drm/amd/-/issues/6115). [drm/amd#4906](https://gitlab.freedesktop.org/drm/amd/-/issues/4906) (RX 7900 XTX) likely has the same cause.
 - Review: [v2 on amd-gfx](https://lore.kernel.org/r/20261116001151.28754-1-claudioforain@gmail.com/), the version applied. [v1](https://lore.kernel.org/r/20261109230147.16302-1-claudioforain@gmail.com/) took a different approach and was dropped.

@@ -147,6 +147,17 @@ class TestRealFiles(unittest.TestCase):
         self.assertIn(f"Current version: **{REAL_PVR}**, from Gentoo's `{gentoo_name}`.", doc)
         self.assertIn(f"## Changes\n\n- **{REAL_PVR}:**", doc)
 
+    def test_docs_track_the_upstream_merge_request(self):
+        """The package README and the patch header link the upstream merge request."""
+        mr = "https://gitlab.xfce.org/xfce/xfce4-settings/-/merge_requests/233"
+        doc = (REAL_PKG / "README.md").read_text()
+        upstream = doc[doc.index("## Upstream"):doc.index("## Tests")]
+        self.assertIn(mr, upstream)
+        self.assertIn("| Status |", upstream)
+        self.assertNotIn("is planned", upstream)
+        header, _ = xbump.split_patch((REAL_PKG / "files" / f"{PN}-{REAL_PV}-{xbump.PATCH_NAME}").read_text())
+        self.assertIn(mr, header)
+
     def test_src_uri(self):
         self.assertEqual(xbump.src_uri(gentoo_text(), "4.20.6"),
                          f"https://archive.xfce.org/src/xfce/{PN}/4.20/{PN}-4.20.6.tar.bz2")
