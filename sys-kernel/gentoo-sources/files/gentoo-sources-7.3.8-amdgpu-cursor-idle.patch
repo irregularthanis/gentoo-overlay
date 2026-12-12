@@ -7,6 +7,7 @@ commands, so the cursor sped up and slowed down. Seen on an RX 9070 XT
 (DCN401); every DCN with the Idle State Manager can be affected.
 
 The amdgpu_dm_ism.c change of the upstream commit, without its KUnit test:
+  mainline:                7b7139e470ec9e4d9901ba252c2e2bee22f5dbcb (7.4-rc7)
   drm-next (agd5f):        712a9f853a44510de019e784e8ef272fabe9a46a
   amd-staging-drm-next:    c0819c15b0e8
   Reviewed-by: Leo Li <sunpeng.li@amd.com>

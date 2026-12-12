@@ -90,7 +90,14 @@ Remove that mask if the overlay drops the package.
 
 ## Upstream
 
-The fix is [OpenRGBEffectsPlugin!364](https://gitlab.com/OpenRGBDevelopers/OpenRGBEffectsPlugin/-/merge_requests/364), which describes the bug, the setup it was seen on and how it was checked. Once a release with the fix is stable in Gentoo, the daily workflow opens the pull request that removes this package.
+The fix is proposed upstream as [OpenRGBEffectsPlugin!364](https://gitlab.com/OpenRGBDevelopers/OpenRGBEffectsPlugin/-/merge_requests/364), against `master`. The merge request describes the bug, the setup it was seen on and how it was checked.
+
+| | |
+|---|---|
+| Status | Open since 2026-12-10, ready for review, no review yet (checked 2026-12-11) |
+| Upstream branch | `master`; the patch here is the same change against the 1.1 release |
+
+Once a release with the fix is stable in Gentoo, the daily workflow notices that this patch applies in reverse and opens the pull request that removes this package. If review changed the code, the patch may simply stop applying instead; that gives a draft pull request too, and the package is then removed by hand (see [AGENTS.md](../../AGENTS.md#retiring-a-package)).
 
 ## Tests
 
