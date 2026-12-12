@@ -10,6 +10,7 @@ S="${WORKDIR}"
 LICENSE="GPL-2"
 SLOT="0"
 KEYWORDS="~amd64"
+IUSE="+systemd"
 
 RDEPEND="
 	app-crypt/cachyos-eac-signing-key
@@ -25,7 +26,15 @@ RDEPEND="
 "
 
 src_install() {
-	dosbin "${FILESDIR}/cachyos-eac"
+	if use systemd; then
+		dosbin "${FILESDIR}/cachyos-eac"
+	else
+		# "cachyos-eac boot" reboots with reboot(8) instead of systemctl
+		sed -e 's/^REBOOT=(systemctl reboot)$/REBOOT=(reboot)/' \
+			"${FILESDIR}/cachyos-eac" > "${T}/cachyos-eac" || die
+		grep -qx 'REBOOT=(reboot)' "${T}/cachyos-eac" || die "REBOOT= not found in cachyos-eac"
+		dosbin "${T}/cachyos-eac"
+	fi
 	insinto /etc
 	newins - cachyos-eac.conf <<-EOT
 	# Settings for cachyos-eac. Uncomment to override the defaults.
@@ -47,4 +56,16 @@ src_install() {
 	# Extra dracut arguments for the EAC initramfs
 	#DRACUT_ARGS=(--hostonly)
 	EOT
+}
+
+pkg_postinst() {
+	# No dependency on sys-apps/systemd: OpenRC systems get udev from
+	# sys-apps/systemd-utils, which blocks it, so OpenRC users who kept the
+	# default USE would get a blocker instead of this hint.
+	if use systemd && [[ -z ${ROOT} && ! -d /run/systemd/system ]]; then
+		ewarn "This system isn't running systemd, but USE=systemd is set, so"
+		ewarn "\"cachyos-eac boot\" will reboot with systemctl. On OpenRC and other"
+		ewarn "inits, rebuild with USE=-systemd so it uses reboot(8):"
+		ewarn "  echo 'app-admin/cachyos-eac-tools -systemd' >> /etc/portage/package.use/cachyos-eac"
+	fi
 }

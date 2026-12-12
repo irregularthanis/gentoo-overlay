@@ -5,6 +5,9 @@
 		<email>evil.arthanis@gmail.com</email>
 		<name>irregularthanis</name>
 	</maintainer>
+	<use>
+		<flag name="systemd">"cachyos-eac boot" reboots with systemctl from <pkg>sys-apps/systemd</pkg>. Disable on OpenRC and other inits to reboot with reboot(8)</flag>
+	</use>
 	<upstream>
 		<remote-id type="github">irregularthanis/gentoo-overlay</remote-id>
 	</upstream>
