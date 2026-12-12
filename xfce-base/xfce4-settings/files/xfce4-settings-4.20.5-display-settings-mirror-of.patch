@@ -14,10 +14,14 @@ the layout. Mirroring all outputs is choosing the same one for each, so the
 quick setup keeps its Mirror button.
 
 Following the review of the upstream merge request, mirroring one output is
-part of the display settings backends, next to mirroring all of them:
-xfce_display_settings_can_mirror_output(), _get_mirror_target(),
-_mirror_output() and _unmirror_output() in display-settings.c, and a
-mirror_output() class method with X11 and Wayland implementations.
+part of the display settings backends: xfce_display_settings_can_mirror_output(),
+_get_mirror_target(), _mirror_output() and _unmirror_output() in
+display-settings.c, and a mirror_output() class method with X11 and Wayland
+implementations. Mirroring all outputs (the quick setup's Mirror button) is
+built on it: the backends only report each output's mode of a size all
+outputs have (get_clonable_modes()), and xfce_display_settings_mirror() puts
+the first output at the origin in that mode and has every other output
+mirror it, as "Mirror of" does.
 
 Dragging works with mirrored outputs: outputs sharing an origin no longer
 count as overlapping, and dragging one output of a mirror moves all of
@@ -105,10 +109,20 @@ index 3bb785c4..b49c0132 100644
                            </packing>
                          </child>
 diff --git a/dialogs/display-settings/display-settings-wayland.c b/dialogs/display-settings/display-settings-wayland.c
-index cc5459ac..15e6dc92 100644
+index cc5459ac..81eb48f6 100644
 --- a/dialogs/display-settings/display-settings-wayland.c
 +++ b/dialogs/display-settings/display-settings-wayland.c
-@@ -117,6 +117,11 @@ static void
+@@ -109,14 +109,19 @@ xfce_display_settings_wayland_is_clonable (XfceDisplaySettings *settings);
+ static void
+ xfce_display_settings_wayland_save (XfceDisplaySettings *settings,
+                                     const gchar *scheme);
+-static void
+-xfce_display_settings_wayland_mirror (XfceDisplaySettings *settings);
++static guint *
++xfce_display_settings_wayland_get_clonable_modes (XfceDisplaySettings *settings);
+ static void
+ xfce_display_settings_wayland_unmirror (XfceDisplaySettings *settings);
+ static void
  xfce_display_settings_wayland_update_output_mirror (XfceDisplaySettings *settings,
                                                      XfceOutput *output);
  static void
@@ -120,15 +134,58 @@ index cc5459ac..15e6dc92 100644
  xfce_display_settings_wayland_extend (XfceDisplaySettings *settings,
                                        guint output_id_1,
                                        guint output_id_2,
-@@ -172,6 +177,7 @@ xfce_display_settings_wayland_class_init (XfceDisplaySettingsWaylandClass *klass
-     settings_class->mirror = xfce_display_settings_wayland_mirror;
+@@ -169,9 +174,10 @@ xfce_display_settings_wayland_class_init (XfceDisplaySettingsWaylandClass *klass
+     settings_class->set_primary = xfce_display_settings_wayland_set_primary;
+     settings_class->is_clonable = xfce_display_settings_wayland_is_clonable;
+     settings_class->save = xfce_display_settings_wayland_save;
+-    settings_class->mirror = xfce_display_settings_wayland_mirror;
++    settings_class->get_clonable_modes = xfce_display_settings_wayland_get_clonable_modes;
      settings_class->unmirror = xfce_display_settings_wayland_unmirror;
      settings_class->update_output_mirror = xfce_display_settings_wayland_update_output_mirror;
 +    settings_class->mirror_output = xfce_display_settings_wayland_mirror_output;
      settings_class->extend = xfce_display_settings_wayland_extend;
  }
  
-@@ -933,6 +939,26 @@ xfce_display_settings_wayland_update_output_mirror (XfceDisplaySettings *setting
+@@ -868,29 +874,26 @@ xfce_display_settings_wayland_save (XfceDisplaySettings *settings,
+ 
+ 
+ 
+-static void
+-xfce_display_settings_wayland_mirror (XfceDisplaySettings *settings)
++static guint *
++xfce_display_settings_wayland_get_clonable_modes (XfceDisplaySettings *settings)
+ {
+     GPtrArray *outputs = xfce_wlr_output_manager_get_outputs (XFCE_DISPLAY_SETTINGS_WAYLAND (settings)->manager);
+     XfceWlrMode **clonable_modes = get_clonable_modes (outputs);
++    guint *modes;
++
+     if (clonable_modes == NULL)
+-    {
+-        g_warn_if_reached ();
+-        return;
+-    }
++        return NULL;
+ 
++    /* mode ids are indices in each output's mode list */
++    modes = g_new (guint, outputs->len);
+     for (guint n = 0; n < outputs->len; n++)
+     {
+         XfceWlrOutput *output = g_ptr_array_index (outputs, n);
+-        output->enabled = TRUE;
+-        output->wl_mode = clonable_modes[n]->wl_mode;
+-        output->transform = ROTATION_FLAGS_0;
+-        output->scale = wl_fixed_from_double (1.0);
+-        output->x = 0;
+-        output->y = 0;
++        modes[n] = g_list_index (output->modes, clonable_modes[n]);
+     }
+ 
+     g_free (clonable_modes);
++    return modes;
+ }
+ 
+ 
+@@ -933,6 +936,26 @@ xfce_display_settings_wayland_update_output_mirror (XfceDisplaySettings *setting
  
  
  
@@ -156,10 +213,20 @@ index cc5459ac..15e6dc92 100644
  xfce_display_settings_wayland_extend (XfceDisplaySettings *settings,
                                        guint output_id_1,
 diff --git a/dialogs/display-settings/display-settings-x11.c b/dialogs/display-settings/display-settings-x11.c
-index 99326fce..8ecb474b 100644
+index 99326fce..511128e2 100644
 --- a/dialogs/display-settings/display-settings-x11.c
 +++ b/dialogs/display-settings/display-settings-x11.c
-@@ -114,6 +114,11 @@ static void
+@@ -106,14 +106,19 @@ xfce_display_settings_x11_is_clonable (XfceDisplaySettings *settings);
+ static void
+ xfce_display_settings_x11_save (XfceDisplaySettings *settings,
+                                 const gchar *scheme);
+-static void
+-xfce_display_settings_x11_mirror (XfceDisplaySettings *settings);
++static guint *
++xfce_display_settings_x11_get_clonable_modes (XfceDisplaySettings *settings);
+ static void
+ xfce_display_settings_x11_unmirror (XfceDisplaySettings *settings);
+ static void
  xfce_display_settings_x11_update_output_mirror (XfceDisplaySettings *settings,
                                                  XfceOutput *output);
  static void
@@ -171,15 +238,57 @@ index 99326fce..8ecb474b 100644
  xfce_display_settings_x11_extend (XfceDisplaySettings *settings,
                                    guint output_id_1,
                                    guint output_id_2,
-@@ -168,6 +173,7 @@ xfce_display_settings_x11_class_init (XfceDisplaySettingsX11Class *klass)
-     settings_class->mirror = xfce_display_settings_x11_mirror;
+@@ -165,9 +170,10 @@ xfce_display_settings_x11_class_init (XfceDisplaySettingsX11Class *klass)
+     settings_class->set_primary = xfce_display_settings_x11_set_primary;
+     settings_class->is_clonable = xfce_display_settings_x11_is_clonable;
+     settings_class->save = xfce_display_settings_x11_save;
+-    settings_class->mirror = xfce_display_settings_x11_mirror;
++    settings_class->get_clonable_modes = xfce_display_settings_x11_get_clonable_modes;
      settings_class->unmirror = xfce_display_settings_x11_unmirror;
      settings_class->update_output_mirror = xfce_display_settings_x11_update_output_mirror;
 +    settings_class->mirror_output = xfce_display_settings_x11_mirror_output;
      settings_class->extend = xfce_display_settings_x11_extend;
  }
  
-@@ -660,6 +666,25 @@ xfce_display_settings_x11_update_output_mirror (XfceDisplaySettings *settings,
+@@ -594,29 +600,22 @@ xfce_display_settings_x11_save (XfceDisplaySettings *settings,
+ 
+ 
+ 
+-static void
+-xfce_display_settings_x11_mirror (XfceDisplaySettings *settings)
++static guint *
++xfce_display_settings_x11_get_clonable_modes (XfceDisplaySettings *settings)
+ {
+     XfceRandr *randr = XFCE_DISPLAY_SETTINGS_X11 (settings)->randr;
+     RRMode *clonable_modes = xfce_randr_clonable_modes (randr);
++    guint *modes;
++
+     if (clonable_modes == NULL)
+-    {
+-        g_warn_if_reached ();
+-        return;
+-    }
++        return NULL;
+ 
++    modes = g_new (guint, randr->noutput);
+     for (guint n = 0; n < randr->noutput; n++)
+-    {
+-        randr->mode[n] = clonable_modes[n];
+-        randr->mirrored[n] = TRUE;
+-        randr->rotation[n] = RR_Rotate_0;
+-        randr->scalex[n] = 1.0;
+-        randr->scaley[n] = 1.0;
+-        randr->position[n].x = 0;
+-        randr->position[n].y = 0;
+-    }
++        modes[n] = clonable_modes[n];
+ 
+     g_free (clonable_modes);
++    return modes;
+ }
+ 
+ 
+@@ -660,6 +659,25 @@ xfce_display_settings_x11_update_output_mirror (XfceDisplaySettings *settings,
  
  
  
@@ -206,7 +315,7 @@ index 99326fce..8ecb474b 100644
  xfce_display_settings_x11_extend (XfceDisplaySettings *settings,
                                    guint output_id_1,
 diff --git a/dialogs/display-settings/display-settings.c b/dialogs/display-settings/display-settings.c
-index 144956f4..a31a7046 100644
+index 144956f4..b84a11dd 100644
 --- a/dialogs/display-settings/display-settings.c
 +++ b/dialogs/display-settings/display-settings.c
 @@ -41,6 +41,7 @@
@@ -217,7 +326,45 @@ index 144956f4..a31a7046 100644
  
  #ifdef HAVE_GTK_LAYER_SHELL
  #include <gtk-layer-shell.h>
-@@ -1060,6 +1061,134 @@ xfce_display_settings_unmirror (XfceDisplaySettings *settings)
+@@ -1040,9 +1041,36 @@ xfce_display_settings_save (XfceDisplaySettings *settings,
+ void
+ xfce_display_settings_mirror (XfceDisplaySettings *settings)
+ {
++    XfceDisplaySettingsClass *klass;
++    guint *modes;
++    guint n_outputs;
++
+     g_return_if_fail (XFCE_IS_DISPLAY_SETTINGS (settings));
+ 
+-    XFCE_DISPLAY_SETTINGS_GET_CLASS (settings)->mirror (settings);
++    klass = XFCE_DISPLAY_SETTINGS_GET_CLASS (settings);
++    modes = klass->get_clonable_modes (settings);
++    if (modes == NULL)
++    {
++        g_warn_if_reached ();
++        return;
++    }
++
++    /* the first output at the origin, untransformed, in the common size... */
++    klass->set_active (settings, 0, TRUE);
++    klass->set_mode (settings, 0, modes[0]);
++    klass->set_rotation (settings, 0, ROTATION_FLAGS_0);
++    klass->set_scale (settings, 0, 1.0);
++    klass->set_position (settings, 0, 0, 0);
++
++    /* ...and every other output mirrors it, as with "Mirror of" */
++    n_outputs = klass->get_n_outputs (settings);
++    for (guint n = 1; n < n_outputs; n++)
++    {
++        klass->set_active (settings, n, TRUE);
++        klass->mirror_output (settings, n, 0, modes[n]);
++    }
++    g_free (modes);
++
+     for (GList *lp = get_instance_private (settings)->outputs; lp != NULL; lp = lp->next)
+         XFCE_DISPLAY_SETTINGS_GET_CLASS (settings)->update_output_mirror (settings, lp->data);
+ }
+@@ -1060,6 +1088,134 @@ xfce_display_settings_unmirror (XfceDisplaySettings *settings)
  
  
  
@@ -353,10 +500,17 @@ index 144956f4..a31a7046 100644
  xfce_display_settings_extend (XfceDisplaySettings *settings,
                                guint output_id_1,
 diff --git a/dialogs/display-settings/display-settings.h b/dialogs/display-settings/display-settings.h
-index 2e7f623e..db2803a5 100644
+index 2e7f623e..35d4ca6d 100644
 --- a/dialogs/display-settings/display-settings.h
 +++ b/dialogs/display-settings/display-settings.h
-@@ -171,6 +171,10 @@ struct _XfceDisplaySettingsClass
+@@ -167,10 +167,16 @@ struct _XfceDisplaySettingsClass
+     gboolean (*is_clonable) (XfceDisplaySettings *settings);
+     void (*save) (XfceDisplaySettings *settings,
+                   const gchar *scheme);
+-    void (*mirror) (XfceDisplaySettings *settings);
++    /* For each output, the id of its mode with a size every output has, or
++     * NULL if there is none; free with g_free() */
++    guint *(*get_clonable_modes) (XfceDisplaySettings *settings);
      void (*unmirror) (XfceDisplaySettings *settings);
      void (*update_output_mirror) (XfceDisplaySettings *settings,
                                    XfceOutput *output);
@@ -367,7 +521,7 @@ index 2e7f623e..db2803a5 100644
      void (*extend) (XfceDisplaySettings *settings,
                      guint output_id_1,
                      guint output_id_2,
-@@ -290,6 +294,20 @@ void
+@@ -290,6 +296,20 @@ void
  xfce_display_settings_mirror (XfceDisplaySettings *settings);
  void
  xfce_display_settings_unmirror (XfceDisplaySettings *settings);

@@ -36,7 +36,7 @@ In **Settings → Display → General**, each display gets a **Mirror of:** row 
 | **None** | The display isn't mirroring another. Choosing it after mirroring moves the display to the right of the rest of the layout. |
 | Another display, e.g. **1 - Samsung Electric Company 27"** | The selected display takes that display's position, rotation, reflection and scale, and a resolution of the same size. Of the refresh rates at that size, it keeps the one closest to its current rate. |
 
-Only displays the selected one can match are listed: they must be on, and the selected display must have a resolution of the same size and support the same rotation. To mirror every display, choose the same display in each one's **Mirror of:**. The **Mirror displays** checkbox below the layout is gone, as the upstream review asked; the quick setup for two displays (Fn+F7 or `xfce4-display-settings -m`) keeps its Mirror button.
+Only displays the selected one can match are listed: they must be on, and the selected display must have a resolution of the same size and support the same rotation. To mirror every display, choose the same display in each one's **Mirror of:**. The **Mirror displays** checkbox below the layout is gone, as the upstream review asked; the quick setup for two displays (Fn+F7 or `xfce4-display-settings -m`) keeps its Mirror button. That button now goes through the same per-display mirroring: the first display goes to the top left corner in a resolution every display has, and each other display mirrors it, so the main dialog then shows the first display in each one's **Mirror of:**.
 
 Click **Apply**, as for any other change. The layout can be saved as a display profile like any other.
 
@@ -141,5 +141,5 @@ The first version was tested by hand on X11 with three outputs: an Elgato captur
 
 ## Changes
 
-- **4.20.5-r100:** on 2026-12-12, the patch follows the upstream review: mirroring in the display settings backends, no **Mirror displays** checkbox, mirrored displays dragged together; `xfsettingsd` mirrors a new display onto an existing mirror or the primary display. Same revision: reinstall with `emerge -1` (see [Installing](#installing)).
+- **4.20.5-r100:** on 2026-12-12, the patch follows the upstream review: mirroring in the display settings backends, no **Mirror displays** checkbox, mirrored displays dragged together, the quick setup's Mirror button built on the same per-display mirroring; `xfsettingsd` mirrors a new display onto an existing mirror or the primary display. Same revision: reinstall with `emerge -1` (see [Installing](#installing)).
 - **4.20.5-r100:** first version, Gentoo's `xfce4-settings-4.20.5.ebuild` with the "Mirror of" patch.
