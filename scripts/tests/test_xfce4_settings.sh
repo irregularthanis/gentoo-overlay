@@ -11,7 +11,8 @@
 #   resolve          emerge picks the overlay's version over Gentoo's
 #   build            emerge it; the patch must apply and the package build
 #   check-installed  the installed dialog has the "Mirror of" row, in its
-#                    own row of the settings grid
+#                    own row of the settings grid, and no "Mirror displays"
+#                    checkbox; xfsettingsd has the new-output mirroring
 #
 # Usage:
 #   test_xfce4_settings.sh setup|drift|resolve|build|check-installed
@@ -200,13 +201,19 @@ phase_check_installed() {
 	check("the row is below Reflection", row("randr-mirror-of") > row("randr-reflection"))
 	check("the Apply button's row is below it", row("hbox1") > row("randr-mirror-of"))
 
-	# The "Mirror displays" checkbox is still there and keeps its mnemonic
-	mirror = objects.get("mirror-displays")
-	check('"Mirror displays" is unchanged', mirror is not None and prop(mirror, "label") == "_Mirror displays")
+	# The "Mirror displays" checkbox is gone: mirroring every display is
+	# choosing the same "Mirror of" for each, as the upstream review asked
+	check('the "Mirror displays" checkbox is removed', objects.get("mirror-displays") is None)
 	sys.exit(1 if failures else 0)
 	EOF
 	then :; else failures=$((failures + 1)); fi
 	rm -f "$glade"
+
+	# xfsettingsd puts a new output on an existing mirror (its debug messages
+	# are compiled in whether or not debugging is on)
+	local xfsd=${XFSETTINGSD_BIN:-/usr/bin/xfsettingsd}
+	t_check "$xfsd mirrors new outputs onto an existing mirror" \
+		grep -qaF "mirrors CRTC %lu at %d,%d" "$xfsd"
 	finish
 }
 
