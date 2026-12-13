@@ -199,6 +199,52 @@ expect_eq "firmware_entry: prefers the entry with our label" "0006" "$(firmware_
 printf 'BootOrder: 0000\n%s\nBoot0007* Other\tHD(1,GPT)/\\EFI\\cachyos-eac-old\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
 expect_eq "firmware_entry: ignores other loaders" "" "$(firmware_entry)"
 
+# The real efibootmgr's output, not the stand-in's. Recorded from efibootmgr 18
+# on the test machine (partition GUIDs zeroed, Windows' optional data cut).
+# efibootmgr 18 prints the device path without -v; 17 printed only the label.
+REAL18=$WORK/efibootmgr-18.txt
+cat > "$REAL18" <<'EOF'
+BootCurrent: 0005
+Timeout: 1 seconds
+BootOrder: 0002,0000
+Boot0000* Windows Boot Manager	HD(1,GPT,00000000-0000-0000-0000-000000000000,0x800,0x32000)/\EFI\MICROSOFT\BOOT\BOOTMGFW.EFI57494e444f5753000100000088000000
+Boot0002* gentoo	HD(5,GPT,00000000-0000-0000-0000-000000000000,0x4bab8000,0xf4800)/\EFI\gentoo\grubx64.efi
+Boot0005* Easy Anti-Cheat (CachyOS kernel)	HD(5,GPT,00000000-0000-0000-0000-000000000000,0x4bab8000,0xf4800)/\EFI\cachyos-eac\systemd-bootx64.efi
+EOF
+efibootmgr() { [[ $# -eq 0 ]] || return 99; cat "$REAL_LIST"; }
+REAL_LIST=$REAL18
+expect_eq "efibootmgr 18 output: finds the entry by its label" "0005" "$(firmware_entry)"
+REAL_LIST=$WORK/renamed.txt
+sed 's/Easy Anti-Cheat (CachyOS kernel)/CachyOS EAC (manual)/' "$REAL18" > "$REAL_LIST"
+expect_eq "efibootmgr 18 output: finds an entry under another name by its loader" "0005" "$(firmware_entry)"
+REAL_LIST=$WORK/inactive.txt
+sed 's/^Boot0005\*/Boot0005 /' "$REAL18" > "$REAL_LIST"
+expect_eq "efibootmgr 18 output: finds an inactive entry (no *)" "0005" "$(firmware_entry)"
+REAL_LIST=$WORK/v17.txt
+sed 's/\t.*//' "$REAL18" > "$REAL_LIST"
+expect_eq "efibootmgr 17 output (labels only): finds the entry by its label" "0005" "$(firmware_entry)"
+REAL_LIST=$WORK/v17-renamed.txt
+sed 's/\t.*//; s/Easy Anti-Cheat (CachyOS kernel)/CachyOS EAC (manual)/' "$REAL18" > "$REAL_LIST"
+expect_eq "efibootmgr 17 output: an entry under another name can't be found (no paths)" "" "$(firmware_entry)"
+REAL_LIST=$REAL18
+efibootmgr() {
+	if [[ $# -eq 0 ]]; then cat "$REAL_LIST"; return; fi
+	echo "$*" > "$WORK/efibootmgr.args"
+}
+append_boot_order >/dev/null
+expect_eq "efibootmgr 18 output: BootOrder is read past BootCurrent and Timeout" \
+	"--quiet --bootorder 0002,0000,0005" "$(cat "$WORK/efibootmgr.args")"
+efibootmgr() { "$ROOT/scripts/tests/fake-efibootmgr" "$@"; }
+
+# The stand-in prints entries in the same shape: "BootNNNN* <label><TAB><path>"
+printf 'BootOrder: 0000\n' > "$FAKE_EFI"
+"$ROOT/scripts/tests/fake-efibootmgr" --create-only --disk /dev/loop0 --part 1 --label 'Easy Anti-Cheat (CachyOS kernel)' --loader "$LOADER"
+if grep -qP '^Boot[0-9A-F]{4}\* Easy Anti-Cheat \(CachyOS kernel\)\t\S+\\EFI\\cachyos-eac\\systemd-bootx64\.efi\)?$' "$FAKE_EFI"; then
+	ok "fake-efibootmgr: entries have efibootmgr 18's shape (label, tab, path ending in the loader)"
+else
+	nok "fake-efibootmgr: entries have efibootmgr 18's shape (got: $(grep '^Boot' "$FAKE_EFI"))"
+fi
+
 printf 'BootOrder: 0000\n%s\nBoot0004* CachyOS EAC\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
 append_boot_order >/dev/null
 expect_eq "append_boot_order: adds the entry found by its loader" "BootOrder: 0000,0004" "$(grep '^BootOrder:' "$FAKE_EFI")"
@@ -257,6 +303,191 @@ if [[ -n $expr ]]; then
 else
 	nok "ebuild USE=-systemd: no REBOOT= sed expression in $EBUILD"
 fi
+
+# --- status, end to end against a fake /sys and /proc -------------------
+#
+# SYSROOT points status at a tree built here. The ESP side (signatures,
+# loader entry) is stubbed or faked; the checks of the running system read
+# the tree. The PCR 7 check runs the real tpm2_eventlog on a binary event log
+# built here, so it is skipped without tpm2-tools.
+
+ST=$WORK/status
+GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
+DBGUID=d719b2cb-3d3a-4596-a3bc-dad00e67656f
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/stca.key" -subj "/CN=Status Test CA" \
+	-days 30 -out "$WORK/stca.pem" 2>/dev/null
+openssl x509 -in "$WORK/stca.pem" -outform DER -out "$WORK/stca.der"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout "$WORK/other.key" -subj "/CN=Other CA" \
+	-days 30 -outform DER -out "$WORK/other.der" 2>/dev/null
+
+# mklog OUT CERT.der [EVENTTYPE]: a TCG2 crypto-agile event log (SHA-256) with
+# one PCR 7 event for db whose data is CERT as EFI_SIGNATURE_DATA, the way
+# firmware logs the certificate that verified the boot.
+# EVENTTYPE defaults to EV_EFI_VARIABLE_AUTHORITY.
+mklog() {
+	python3 -I - "$@" <<'EOF'
+import hashlib, struct, sys, uuid
+out, cert = sys.argv[1], open(sys.argv[2], "rb").read()
+etype = int(sys.argv[3], 0) if len(sys.argv) > 3 else 0x800000E0
+spec = (b"Spec ID Event03\0" + struct.pack("<IBBBBI", 0, 0, 2, 0, 2, 1)
+        + struct.pack("<HH", 0x000B, 32) + b"\0")
+log = struct.pack("<II", 0, 3) + b"\0" * 20 + struct.pack("<I", len(spec)) + spec
+data = uuid.UUID(int=1).bytes_le + cert
+ev = (uuid.UUID("d719b2cb-3d3a-4596-a3bc-dad00e67656f").bytes_le
+      + struct.pack("<QQ", 2, len(data)) + "db".encode("utf-16-le") + data)
+log += (struct.pack("<IIIH", 7, etype, 1, 0x000B) + hashlib.sha256(ev).digest()
+        + struct.pack("<I", len(ev)) + ev)
+open(out, "wb").write(log)
+EOF
+}
+
+# mk_sysroot: a running EAC boot that passes every check. Tests then change
+# single files.
+mk_sysroot() {
+	local r=$ST/root
+	rm -rf "$ST"; mkdir -p "$r/sys/firmware/efi/efivars" "$r/sys/class/tpm/tpm0/pcr-sha256" \
+		"$r/sys/kernel/security/tpm0" "$r/sys/module/module/parameters" "$r/proc/sys/kernel" \
+		"$r/sys/kernel/btf" "$r/sys/kernel/iommu_groups/0/devices/0000:00:00.0"
+	printf '\x06\x00\x00\x00\x01' > "$r/sys/firmware/efi/efivars/SecureBoot-$GLOBAL"
+	printf '\x06\x00\x00\x00\x00' > "$r/sys/firmware/efi/efivars/SetupMode-$GLOBAL"
+	{ printf '\x27\x00\x00\x00'; cat "$WORK/stca.der"; } > "$r/sys/firmware/efi/efivars/db-$DBGUID"
+	echo 2 > "$r/sys/class/tpm/tpm0/tpm_version_major"
+	echo 'none [integrity] confidentiality' > "$r/sys/kernel/security/lockdown"
+	echo 'capability,landlock,lockdown,yama,integrity,bpf' > "$r/sys/kernel/security/lsm"
+	echo Y > "$r/sys/module/module/parameters/sig_enforce"
+	echo 1 > "$r/proc/sys/kernel/kexec_load_disabled"
+	: > "$r/sys/kernel/btf/vmlinux"
+	echo DMA-FQ > "$r/sys/kernel/iommu_groups/0/type"
+	echo 0x1022 > "$r/sys/kernel/iommu_groups/0/devices/0000:00:00.0/vendor"
+	echo 0x060000 > "$r/sys/kernel/iommu_groups/0/devices/0000:00:00.0/class"
+	echo "root=UUID=abc ro $EAC" > "$r/proc/cmdline"
+	mklog "$r/sys/kernel/security/tpm0/binary_bios_measurements" "$WORK/stca.der"
+	# The ESP: the entry boots the installed kernel, the files are there
+	mkdir -p "$ST/esp/EFI/cachyos-eac" "$ST/esp/loader/entries" \
+		"$ST/esp/0123456789abcdef0123456789abcdef/linux-cachyos-eac" "$ST/modules/7.3.8-1-cachyos-eac"
+	: > "$ST/esp/EFI/cachyos-eac/systemd-bootx64.efi"
+	: > "$ST/esp/0123456789abcdef0123456789abcdef/linux-cachyos-eac/vmlinuz"
+	: > "$ST/modules/7.3.8-1-cachyos-eac/vmlinuz"
+	printf 'title   x\nversion 7.3.8-1-cachyos-eac\n' > "$ST/esp/loader/entries/cachyos-eac.conf"
+}
+# iommu_group N TYPE VENDOR CLASS: add an IOMMU group with one device
+iommu_group() {
+	local g=$ST/root/sys/kernel/iommu_groups/$1
+	mkdir -p "$g/devices/0000:0$1:00.0"
+	echo "$2" > "$g/type"; echo "$3" > "$g/devices/0000:0$1:00.0/vendor"; echo "$4" > "$g/devices/0000:0$1:00.0/class"
+}
+status_out() ( # runs status against the fake tree; prints its output, then "rc=N"
+	need_root() { :; }
+	find_esp() { echo "$ST/esp"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	count_sigs() { echo 1; }
+	signed_by_ca() { return 0; }
+	uname() { echo "${FAKE_UNAME:-7.3.8-1-cachyos-eac}"; }
+	SYSROOT=$ST/root MODULES_DIR=$ST/modules CA=$WORK/stca.pem KERNEL_DIR=""
+	( cmd_status ) 2>&1   # summary() exits: keep that inside
+	echo "rc=$?"
+)
+has_line() { grep -qxF -- "$1" <<<"$2"; } # has_line LINE OUTPUT
+show_out() { printf '     | %s\n' "${1//$'\n'/$'\n'     | }"; }
+expect_line() { # name line output
+	if has_line "$2" "$3"; then ok "$1"; else nok "$1"; echo "     wanted line: $2"; show_out "$3"; fi
+}
+expect_no_line_matching() { # name regex output
+	if grep -qE -- "$2" <<<"$3"; then nok "$1"; show_out "$3"; else ok "$1"; fi
+}
+
+if command -v tpm2_eventlog >/dev/null && command -v python3 >/dev/null && command -v xxd >/dev/null; then
+	R=$ST/root
+	mk_sysroot; out=$(status_out)
+	expect_line "status: a passing EAC boot ends with All checks passed" "All checks passed" "$out"
+	expect_line "status: a passing EAC boot exits 0" "rc=0" "$out"
+	expect_line "status: PCR 7 log with the CA as the authority passes" \
+		"[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)" "$out"
+	expect_line "status: IOMMU groups that translate pass" "[ OK ] IOMMU translating" "$out"
+	for o in $EAC; do expect_line "status: $o on the command line passes" "[ OK ] $o" "$out"; done
+
+	# PCR 7
+	mk_sysroot; mklog "$R/sys/kernel/security/tpm0/binary_bios_measurements" "$WORK/other.der"
+	out=$(status_out)
+	expect_line "status: PCR 7 log with another CA fails" \
+		"[FAIL] PCR 7 event log does not show the CachyOS EAC CA verifying this boot" "$out"
+	expect_line "status: a failure exits 1" "rc=1" "$out"
+	# Firmware logs all of db (the CA included) as EV_EFI_VARIABLE_DRIVER_CONFIG
+	# even when the CA didn't verify this boot; only an AUTHORITY event counts
+	mk_sysroot; mklog "$R/sys/kernel/security/tpm0/binary_bios_measurements" "$WORK/stca.der" 0x80000001
+	out=$(status_out)
+	expect_line "status: the CA logged only as db's contents (EV_EFI_VARIABLE_DRIVER_CONFIG) doesn't count" \
+		"[FAIL] PCR 7 event log does not show the CachyOS EAC CA verifying this boot" "$out"
+	mk_sysroot; : > "$R/sys/kernel/security/tpm0/binary_bios_measurements"
+	out=$(status_out)
+	expect_line "status: an empty event log fails" \
+		"[FAIL] PCR 7 event log does not show the CachyOS EAC CA verifying this boot" "$out"
+
+	# IOMMU
+	mk_sysroot; iommu_group 1 identity 0x1002 0x030000; out=$(status_out)
+	expect_line "status: an identity-mapped AMD GPU is a warning" \
+		"[WARN] IOMMU group 1 (AMD GPU) is identity-mapped (kernel default)" "$out"
+	expect_line "status: the other groups still translate" "[ OK ] IOMMU translating" "$out"
+	expect_line "status: warnings alone exit 0" "rc=0" "$out"
+	mk_sysroot; iommu_group 1 identity 0x1002 0x040300; out=$(status_out)
+	expect_line "status: an identity-mapped AMD device that isn't a GPU fails" "[FAIL] IOMMU bypassed by groups: 1" "$out"
+	mk_sysroot; iommu_group 1 identity 0x144d 0x010802; iommu_group 2 identity 0x8086 0x020000; out=$(status_out)
+	expect_line "status: identity-mapped groups are listed" "[FAIL] IOMMU bypassed by groups: 1 2" "$out"
+	mk_sysroot; rm -rf "$R/sys/kernel/iommu_groups"; mkdir -p "$R/sys/kernel/iommu_groups"; out=$(status_out)
+	expect_line "status: no IOMMU groups means the IOMMU is off" "[FAIL] IOMMU disabled" "$out"
+
+	# Command line: the last value of an option counts, as in the kernel
+	mk_sysroot; echo "root=UUID=abc lockdown=none ${EAC/iommu.passthrough=0/iommu.passthrough=0 iommu.passthrough=1}" > "$R/proc/cmdline"
+	out=$(status_out)
+	expect_line "status: an option set again later is judged by its last value" \
+		"[FAIL] iommu.passthrough=0 missing from the command line" "$out"
+	expect_line "status: an earlier wrong value is overridden by the right one" "[ OK ] lockdown=integrity" "$out"
+	mk_sysroot; echo "root=UUID=abc ${EAC/intel_iommu=on /}" > "$R/proc/cmdline"; out=$(status_out)
+	expect_line "status: a missing EAC option fails" "[FAIL] intel_iommu=on missing from the command line" "$out"
+	mk_sysroot; echo "root=UUID=abc ${EAC/module.sig_enforce=1/xmodule.sig_enforce=1}" > "$R/proc/cmdline"; out=$(status_out)
+	expect_line "status: a longer option name doesn't count" "[FAIL] module.sig_enforce=1 missing from the command line" "$out"
+
+	# Kernel state
+	mk_sysroot
+	echo '[none] integrity confidentiality' > "$R/sys/kernel/security/lockdown"
+	echo 'capability,landlock,lockdown,yama,integrity' > "$R/sys/kernel/security/lsm"
+	echo N > "$R/sys/module/module/parameters/sig_enforce"
+	echo 0 > "$R/proc/sys/kernel/kexec_load_disabled"
+	rm "$R/sys/kernel/btf/vmlinux"
+	out=$(status_out)
+	expect_line "status: lockdown none fails" "[FAIL] Lockdown is not integrity" "$out"
+	expect_line "status: no BPF LSM fails" "[FAIL] BPF LSM inactive" "$out"
+	expect_line "status: unenforced module signatures fail" "[FAIL] Module signatures not enforced" "$out"
+	expect_line "status: kexec enabled fails" "[FAIL] kexec enabled" "$out"
+	expect_line "status: no BTF fails" "[FAIL] BTF unavailable" "$out"
+	expect_line "status: five failures are counted" "5 check(s) failed" "$out"
+	mk_sysroot; echo 'capability,landlock,lockdown,yama,integrity,bpfx' > "$R/sys/kernel/security/lsm"; out=$(status_out)
+	expect_line "status: an LSM named like bpf doesn't count" "[FAIL] BPF LSM inactive" "$out"
+
+	# Firmware and TPM
+	mk_sysroot
+	printf '\x06\x00\x00\x00\x00' > "$R/sys/firmware/efi/efivars/SecureBoot-$GLOBAL"
+	printf '\x06\x00\x00\x00\x01' > "$R/sys/firmware/efi/efivars/SetupMode-$GLOBAL"
+	out=$(status_out)
+	expect_line "status: Secure Boot off fails" "[FAIL] Secure Boot is disabled" "$out"
+	expect_line "status: Setup Mode fails" "[FAIL] Firmware is in Setup Mode" "$out"
+	mk_sysroot; rm "$R/sys/firmware/efi/efivars/SecureBoot-$GLOBAL"; out=$(status_out)
+	expect_line "status: no SecureBoot variable counts as disabled" "[FAIL] Secure Boot is disabled" "$out"
+	mk_sysroot; rmdir "$R/sys/class/tpm/tpm0/pcr-sha256"; out=$(status_out)
+	expect_line "status: no SHA-256 PCR bank fails" "[FAIL] SHA-256 PCR bank inactive" "$out"
+	mk_sysroot; echo 1 > "$R/sys/class/tpm/tpm0/tpm_version_major"; out=$(status_out)
+	expect_line "status: a TPM 1.2 fails" "[FAIL] No TPM 2.0" "$out"
+
+	# Not in the EAC boot: the boot checks stop after the entry checks
+	mk_sysroot; out=$(FAKE_UNAME=7.3.8-gentoo status_out)
+	expect_line "status: outside the EAC boot it says how to boot it" \
+		"Not running the EAC kernel; boot it with: cachyos-eac boot" "$out"
+	expect_no_line_matching "status: outside the EAC boot the kernel checks don't run" 'Lockdown|IOMMU|PCR 7' "$out"
+	expect_line "status: outside the EAC boot, nothing failed so far exits 0" "rc=0" "$out"
+else
+	echo "SKIP status tests: tpm2_eventlog, python3 or xxd missing"
+fi
+unset R
 
 # --- signed_by_ca --------------------------------------------------------
 

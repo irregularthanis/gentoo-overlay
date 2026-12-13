@@ -21,6 +21,9 @@ LOADER='\EFI\cachyos-eac\systemd-bootx64.efi'
 # USE=-systemd (OpenRC and other inits).
 REBOOT=(systemctl reboot)
 MODULES_DIR=/lib/modules
+# Prefix of the /sys and /proc paths status reads. Always empty here; the
+# tests point it at a fake tree.
+SYSROOT=""
 EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
 EFI_DB=d719b2cb-3d3a-4596-a3bc-dad00e67656f
 # The commas are part of the lsm= value
@@ -353,7 +356,7 @@ fail() { echo "[FAIL] $*"; fails=$((fails + 1)); }
 warn() { echo "[WARN] $*"; warns=$((warns + 1)); }
 
 efivar_byte() {
-	local f=/sys/firmware/efi/efivars/$1-$EFI_GLOBAL
+	local f=$SYSROOT/sys/firmware/efi/efivars/$1-$EFI_GLOBAL
 	[[ -r $f ]] && od -An -tu1 -j4 -N1 "$f" | tr -d ' '
 }
 
@@ -375,7 +378,7 @@ check_db() {
 	fi
 }
 
-opt_set() { tr ' ' '\n' </proc/cmdline | grep "^${1%%=*}=" | tail -n1 | grep -qxF "$1"; }
+opt_set() { tr ' ' '\n' <"$SYSROOT/proc/cmdline" | grep "^${1%%=*}=" | tail -n1 | grep -qxF "$1"; }
 
 cmd_status() {
 	need_root
@@ -384,9 +387,9 @@ cmd_status() {
 	[[ $(efivar_byte SecureBoot) == 1 ]] && pass "Secure Boot is enabled" || fail "Secure Boot is disabled"
 	[[ $(efivar_byte SetupMode) == 0 ]] && pass "Setup Mode is off" || fail "Firmware is in Setup Mode"
 
-	if [[ $(cat /sys/class/tpm/tpm0/tpm_version_major 2>/dev/null) == 2 ]]; then
+	if [[ $(cat "$SYSROOT"/sys/class/tpm/tpm0/tpm_version_major 2>/dev/null) == 2 ]]; then
 		pass "TPM 2.0 present"
-		[[ -d /sys/class/tpm/tpm0/pcr-sha256 ]] && pass "SHA-256 PCR bank active" || fail "SHA-256 PCR bank inactive"
+		[[ -d "$SYSROOT"/sys/class/tpm/tpm0/pcr-sha256 ]] && pass "SHA-256 PCR bank active" || fail "SHA-256 PCR bank inactive"
 	else
 		fail "No TPM 2.0"
 	fi
@@ -394,7 +397,7 @@ cmd_status() {
 	[[ -r $CA ]] || { fail "$CA missing (app-crypt/cachyos-eac-signing-key)"; summary; }
 	der=$(mktemp); trap 'rm -f "$der"' EXIT
 	openssl x509 -in "$CA" -outform DER -out "$der"
-	check_db "/sys/firmware/efi/efivars/db-$EFI_DB" "$(xxd -p "$der" | tr -d '\n')"
+	check_db "$SYSROOT/sys/firmware/efi/efivars/db-$EFI_DB" "$(xxd -p "$der" | tr -d '\n')"
 
 	esp=$(find_esp 2>/dev/null) || { fail "No ESP found"; summary; }
 	for f in "$esp/EFI/cachyos-eac/systemd-bootx64.efi" "$(entry_dir "$esp")/vmlinuz"; do
@@ -434,17 +437,17 @@ cmd_status() {
 	fi
 
 	for o in "${EAC_OPTS[@]}"; do opt_set "$o" && pass "$o" || fail "$o missing from the command line"; done
-	grep -q '\[integrity\]' /sys/kernel/security/lockdown && pass "Lockdown: integrity" || fail "Lockdown is not integrity"
-	grep -qw bpf /sys/kernel/security/lsm && pass "BPF LSM active" || fail "BPF LSM inactive"
-	[[ $(cat /sys/module/module/parameters/sig_enforce) == Y ]] && pass "Module signatures enforced" || fail "Module signatures not enforced"
-	[[ $(cat /proc/sys/kernel/kexec_load_disabled) == 1 ]] && pass "kexec disabled" || fail "kexec enabled"
-	[[ -r /sys/kernel/btf/vmlinux ]] && pass "BTF available" || fail "BTF unavailable"
+	grep -q '\[integrity\]' "$SYSROOT"/sys/kernel/security/lockdown && pass "Lockdown: integrity" || fail "Lockdown is not integrity"
+	grep -qw bpf "$SYSROOT"/sys/kernel/security/lsm && pass "BPF LSM active" || fail "BPF LSM inactive"
+	[[ $(cat "$SYSROOT"/sys/module/module/parameters/sig_enforce) == Y ]] && pass "Module signatures enforced" || fail "Module signatures not enforced"
+	[[ $(cat "$SYSROOT"/proc/sys/kernel/kexec_load_disabled) == 1 ]] && pass "kexec disabled" || fail "kexec enabled"
+	[[ -r "$SYSROOT"/sys/kernel/btf/vmlinux ]] && pass "BTF available" || fail "BTF unavailable"
 
 	local g bypass=()
-	if ! compgen -G '/sys/kernel/iommu_groups/*/type' >/dev/null; then
+	if ! compgen -G "$SYSROOT"'/sys/kernel/iommu_groups/*/type' >/dev/null; then
 		fail "IOMMU disabled"
 	else
-		for g in /sys/kernel/iommu_groups/*; do
+		for g in "$SYSROOT"/sys/kernel/iommu_groups/*; do
 			[[ $(cat "$g/type") == identity ]] || continue
 			local dev amdgpu=0
 			for dev in "$g"/devices/*; do
@@ -459,7 +462,7 @@ cmd_status() {
 	if command -v tpm2_eventlog >/dev/null; then
 		local hex
 		hex=$(xxd -p "$der" | tr -d '\n')
-		if tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements 2>/dev/null |
+		if tpm2_eventlog "$SYSROOT"/sys/kernel/security/tpm0/binary_bios_measurements 2>/dev/null |
 		   awk '/EV_EFI_VARIABLE_AUTHORITY/{f=1} f&&/VariableData:/{print $2; f=0}' | tr -d '"' | grep -qiF "$hex"; then
 			pass "Boot verified by the CachyOS EAC CA (PCR 7 event log)"
 		else

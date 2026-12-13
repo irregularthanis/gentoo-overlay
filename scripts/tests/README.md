@@ -113,7 +113,7 @@ pkgcheck scan
 `pkgcheck scan` reports `MasterPackageClobbered` for `xfce-base/xfce4-settings`, `app-misc/openrgb-plugin-effects` and `sys-kernel/gentoo-sources`, which is expected (see [pkgcheck exceptions](#pkgcheck-exceptions)).
 
 - `test_bump.py`, `test_xfce4_settings_bump.py`, `test_openrgb_plugin_effects_bump.py` and `test_gentoo_sources_bump.py` need only Python 3 (and `patch` for the last three) and run offline. The zstd test also uses the `zstd` command and is skipped without it.
-- `test_cachyos_eac.sh` needs `openssl`, `sbsigntools` (`sbsign`, `sbverify`, `sbattach`), `curl`, `tar` with zstd support and `python3`. It downloads CachyOS's signed systemd-boot and the CA package (about 200 KB). Without the signature tools, it skips the signature tests and says so.
+- `test_cachyos_eac.sh` needs `openssl`, `sbsigntools` (`sbsign`, `sbverify`, `sbattach`), `curl`, `tar` with zstd support, `python3`, `xxd` and `tpm2-tools` (`tpm2_eventlog`). It downloads CachyOS's signed systemd-boot and the CA package (about 200 KB). Without the signature tools, it skips the signature tests; without `tpm2_eventlog`, the `status` tests. It says so either way.
 - `test_install.sh`, `test_xfce4_settings.sh`, `test_openrgb_plugin_effects.sh` and `test_gentoo_sources.sh` need root on a Gentoo system you can throw away; see below. Their `drift` phase is the exception: it only reads files and runs anywhere with Gentoo's repository (`GENTOO`, default `/var/db/repos/gentoo`).
 - Nothing else needs root. Nothing touches `/boot`, the ESP, EFI variables or `/etc`.
 
@@ -135,14 +135,30 @@ The tests run `main()` against a temporary copy of the overlay's packages, so th
 
 ## test_cachyos_eac.sh
 
-Loads the tool's functions without running a command, then checks them. 66 checks. Every reboot and power command (`systemctl`, `reboot`, `shutdown`, `poweroff`, `halt`, `loginctl`) and the real `efibootmgr` are replaced by functions that refuse and log the call, so no version of the tool can restart or change the machine running the tests; the last check fails if any test reached one.
+Loads the tool's functions without running a command, then checks them. 112 checks. Every reboot and power command (`systemctl`, `reboot`, `shutdown`, `poweroff`, `halt`, `loginctl`) and the real `efibootmgr` are replaced by functions that refuse and log the call, so no version of the tool can restart or change the machine running the tests; the last check fails if any test reached one.
 
 - **Kernel command line** (`eac_cmdline`): keeps `root=` and the user's options; removes every option that conflicts with EAC (`lockdown`, `lsm`, `security`, `iommu*`, `module.sig_enforce`, `kexec_load_disabled`, `BOOT_IMAGE`, `initrd`); removes only exact option names; appends the EAC options; refuses a command line without `root=`.
 - **ESP directory** (`entry_dir`): the default `<machine-id>/linux-cachyos-eac`; accepts subdirectories with or without slashes; rejects `.`, `/`, `..`, and paths containing `..` or `.`.
 - **Loader entry and NVIDIA guard**, against a fake modules directory and ESP: `entry_kv` reads the entry's `version` line, and fails without an entry or version; `has_nvidia` finds `extramodules/nvidia.ko*`; `newest_kv` picks the newest installed EAC kernel. `nvidia_guard` refuses to move from a kernel with NVIDIA modules to one without. It allows NVIDIA → NVIDIA, a kernel without NVIDIA → anything, re-syncing the same kernel, and the first sync.
 - **`cachyos-eac sync` end to end**, against the fake ESP with root, the signature check and dracut stubbed: the NVIDIA refusal fails, leaves the entry unchanged and copies nothing; `--force` switches; without a version it picks the newest kernel; unknown options are rejected. dracut runs with `--no-uefi`, and `DRACUT_ARGS` still reach it.
 - **Firmware entry** (`firmware_entry`, `append_boot_order`), with [`fake-efibootmgr`](fake-efibootmgr): finds the entry by its label, or else by its loader path under another name, without case; prefers the labelled entry; ignores other loaders; adds an entry found by its loader to `BootOrder`. When the firmware rejects `BootOrder`, setup doesn't fail, `BootOrder` is unchanged, and the warning says what to do.
+- **Real `efibootmgr` output:** `firmware_entry` and `append_boot_order` against output recorded from efibootmgr 18 on the test machine: the entry by label, by loader path under another name, inactive (no `*`), and `BootOrder` read past `BootCurrent` and `Timeout`. With efibootmgr 17's label-only output, the label still works and an entry under another name can't be found. The stand-in's entries have the same shape.
 - **`status`, the CA in `db`** (`check_db`): found, missing, no `db` variable at all (keys cleared: says so), and an unreadable CA.
+- **`status` end to end**, against a fake `/sys` and `/proc` (the tool's `SYSROOT`) with the ESP side stubbed. The PCR 7 check runs the real `tpm2_eventlog` on a binary TCG2 event log built by the test.
+
+  | Case | Expected |
+  |---|---|
+  | A passing EAC boot | every check `[ OK ]`, `All checks passed`, exit 0 |
+  | PCR 7: the CA as `EV_EFI_VARIABLE_AUTHORITY` | passes |
+  | PCR 7: another CA; the CA only as `db`'s contents (`EV_EFI_VARIABLE_DRIVER_CONFIG`); an empty log | fails |
+  | IOMMU: an identity-mapped AMD GPU | warning, exit 0 |
+  | IOMMU: an identity-mapped AMD device that isn't a GPU; other identity-mapped groups | fails, listing the groups |
+  | IOMMU: no groups | `IOMMU disabled` |
+  | Command line: an option given twice | judged by its last value, like the kernel |
+  | Command line: a missing EAC option; a longer option name | fails |
+  | Lockdown `none`, no BPF LSM, an LSM named like `bpf`, unenforced module signatures, kexec enabled, no BTF | each fails, and the failures are counted |
+  | Secure Boot off, Setup Mode on, no `SecureBoot` variable, no SHA-256 PCR bank, TPM 1.2 | each fails |
+  | Not running the EAC kernel | says how to boot it, skips the kernel checks |
 - **`cachyos-eac boot` and `USE=-systemd`:** the default reboot command is `systemctl reboot`; `boot` sets `BootNext`, then runs the reboot command. The ebuild's `USE=-systemd` edit, applied to the tool, gives `REBOOT=(reboot)` and changes no other line.
 - **Signature check** (`signed_by_ca`), the check `setup` and `sync` run before copying anything to the ESP:
 
@@ -183,8 +199,8 @@ Two differences come from Gentoo's own packages and are allowed by name in the s
 |---|---|
 | Prepare a FAT ESP at /efi | A 256 MiB GPT disk image with one FAT32 EFI system partition, mounted at `/efi`, with a GRUB file and a normal firmware boot entry already there |
 | Install | The four packages, as above |
-| `cachyos-eac setup`, `status` | Before setup, `is-set-up` says 1; after it, 0. The loader entry boots the installed kernel, points to the kernel and initramfs in `<machine-id>/linux-cachyos-eac`, keeps `root=`, drops `BOOT_IMAGE` and `initrd`, and has the EAC options. The kernel and systemd-boot on the ESP are identical to the installed ones. There is one firmware entry, for `\EFI\cachyos-eac\systemd-bootx64.efi` on the ESP partition, last in `BootOrder`, and the normal entry is kept. Running setup again adds no second entry. `status` passes the ESP checks (CachyOS signature only, the entry's kernel) and stops at "Not running the EAC kernel", with exit 1 because there is no Secure Boot |
-| `cachyos-eac boot`, `sync`, `sync-loader` | `boot` sets `BootNext` and reboots. With `USE=-systemd`, the reinstalled tool's `boot` sets `BootNext` and reboots with `reboot` (a stand-in too), not `systemctl`; the default `USE` is then restored. `sync-loader` and `sync` replace changed copies on the ESP. `sync` refuses a kernel that isn't installed and leaves the entry alone. `sync-loader` refuses an unsigned systemd-boot and leaves the ESP alone |
+| `cachyos-eac setup`, `status` | Before setup, `is-set-up` says 1; after it, 0. The loader entry boots the installed kernel, points to the kernel and initramfs in `<machine-id>/linux-cachyos-eac`, keeps `root=`, drops `BOOT_IMAGE` and `initrd`, and has the EAC options. The kernel and systemd-boot on the ESP are identical to the installed ones. The initramfs isn't an EFI program (a unified kernel image) and has the modules of the entry's kernel (`lsinitrd`). There is one firmware entry, for `\EFI\cachyos-eac\systemd-bootx64.efi` on the ESP partition, last in `BootOrder`, and the normal entry is kept. Running setup again adds no second entry. `status` passes the ESP checks (CachyOS signature only, the entry's kernel) and stops at "Not running the EAC kernel", with exit 1 because there is no Secure Boot |
+| `cachyos-eac boot`, `sync`, `sync-loader` | `boot` sets `BootNext` and reboots. With `USE=-systemd`, the reinstalled tool's `boot` sets `BootNext` and reboots with `reboot` (a stand-in too), not `systemctl`; the default `USE` is then restored. `sync-loader` and `sync` replace changed copies on the ESP. With `uefi="yes"` in a dracut drop-in, `sync` still writes a plain initramfs. `sync` refuses a kernel that isn't installed and leaves the entry alone. `sync-loader` refuses an unsigned systemd-boot and leaves the ESP alone |
 | Ebuild reinstall, unmounted ESP, kernel removal | Reinstalling the kernel re-syncs the entry without the removal warning and keeps its files. Reinstalling systemd-boot updates its ESP copy. With the ESP unmounted, `is-set-up` says 2, and both reinstalls warn instead of failing, writing nothing. Removing the kernel the entry boots warns first and deletes its files, and `status` then reports that the entry's kernel is no longer installed. Installing the kernel again repairs the entry |
 | `cachyos-eac remove` | The ESP's file list and the firmware entries are back to what they were before setup, and `is-set-up` says 1 |
 | Remove, Depclean, Check for leftovers | As above |
