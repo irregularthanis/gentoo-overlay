@@ -62,7 +62,9 @@ write_init() {
 	# dracut (in setup) writes to /var/tmp; the root filesystem is read-only
 	mount -t tmpfs tmpfs /var/tmp
 	# Without an init system, systemctl and reboot restart through sysrq
+	# /run comes from the initramfs mounted noexec
 	mkdir -p /run/vm-bin
+	mount -t tmpfs -o mode=755 tmpfs /run/vm-bin
 	# shellcheck disable=SC2016 # \$0 and \$* belong to the stand-in
 	printf '#!/bin/sh\necho "$MARK restart (\$0 \$*)"\nsync\necho b > /proc/sysrq-trigger\n' > /run/vm-bin/systemctl
 	cp /run/vm-bin/systemctl /run/vm-bin/reboot
@@ -381,6 +383,11 @@ phase_boot() {
 	t_check "setup creates the firmware entry" grep -qx 'Created firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"' <(console "$log")
 	num=$(console "$log" | sed -n 's/^BootNext set to \([0-9A-F]\{4\}\); rebooting$/\1/p' | head -n1)
 	t_check "boot sets BootNext to the new entry ($num)" test -n "$num"
+	# OVMF reorders BootOrder at the next boot, so this is checked on what setup wrote
+	t_check "setup adds the entry to the end of BootOrder" \
+		grep -qE "^Added $num to the end of BootOrder \(([0-9A-F]{4},)+$num\)$" <(console "$log")
+	t_check "the firmware's BootOrder ends with the entry after setup" \
+		grep -qE "^BootOrder: ([0-9A-F]{4},)+$num$" <(console "$log" | sed -n "/^$MARK setup end/,/^$MARK boot begin/p")
 	t_check "boot restarts the machine" grep -q "^$MARK restart" <(console "$log")
 	t_check "the machine restarted rather than hanging" test "$BOOT_RC" -ne 124
 
@@ -391,7 +398,7 @@ phase_boot() {
 	t_check "the second boot came from the EAC entry (BootCurrent: $num)" \
 		grep -qE "^$MARK firmware .*BootCurrent: $num( |$)" <(console "$log")
 	t_check "BootNext was used up" lacks "^$MARK firmware .*BootNext:" "$log"
-	t_check "the EAC entry is last in BootOrder" grep -qE "^$MARK firmware .*BootOrder: ([0-9A-F]{4},)*$num( |$)" <(console "$log")
+	t_check "the EAC entry is still in BootOrder" grep -qE "^$MARK firmware .*BootOrder: ([0-9A-F]{4},)*$num(,|$| )" <(console "$log")
 	t_check "status passes in the boot from the firmware entry" grep -qx "$MARK status end rc=0" <(console "$log")
 	t_check "remove in the machine succeeds" grep -qx "$MARK remove end rc=0" <(console "$log")
 	t_check "remove deletes the firmware entry" \
