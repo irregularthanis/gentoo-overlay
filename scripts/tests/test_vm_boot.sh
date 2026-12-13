@@ -96,6 +96,8 @@ phase_image() {
 	mkfs.vfat -F 32 -n ESP "$part" >/dev/null
 	mkdir -p /efi
 	mount "$part" /efi
+	# cachyos-eac takes a vfat filesystem with an EFI folder for the ESP
+	mkdir -p /efi/EFI
 
 	# The machine's command line: its root filesystem, the serial console,
 	# and the check as PID 1. A generic initramfs, for the machine's drivers.
