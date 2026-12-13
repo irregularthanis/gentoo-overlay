@@ -135,13 +135,14 @@ The tests run `main()` against a temporary copy of the overlay's packages, so th
 
 ## test_cachyos_eac.sh
 
-Loads the tool's functions without running a command, then checks them. 62 checks. Every reboot and power command (`systemctl`, `reboot`, `shutdown`, `poweroff`, `halt`, `loginctl`) and the real `efibootmgr` are replaced by functions that refuse and log the call, so no version of the tool can restart or change the machine running the tests; the last check fails if any test reached one.
+Loads the tool's functions without running a command, then checks them. 66 checks. Every reboot and power command (`systemctl`, `reboot`, `shutdown`, `poweroff`, `halt`, `loginctl`) and the real `efibootmgr` are replaced by functions that refuse and log the call, so no version of the tool can restart or change the machine running the tests; the last check fails if any test reached one.
 
 - **Kernel command line** (`eac_cmdline`): keeps `root=` and the user's options; removes every option that conflicts with EAC (`lockdown`, `lsm`, `security`, `iommu*`, `module.sig_enforce`, `kexec_load_disabled`, `BOOT_IMAGE`, `initrd`); removes only exact option names; appends the EAC options; refuses a command line without `root=`.
 - **ESP directory** (`entry_dir`): the default `<machine-id>/linux-cachyos-eac`; accepts subdirectories with or without slashes; rejects `.`, `/`, `..`, and paths containing `..` or `.`.
 - **Loader entry and NVIDIA guard**, against a fake modules directory and ESP: `entry_kv` reads the entry's `version` line, and fails without an entry or version; `has_nvidia` finds `extramodules/nvidia.ko*`; `newest_kv` picks the newest installed EAC kernel. `nvidia_guard` refuses to move from a kernel with NVIDIA modules to one without. It allows NVIDIA → NVIDIA, a kernel without NVIDIA → anything, re-syncing the same kernel, and the first sync.
 - **`cachyos-eac sync` end to end**, against the fake ESP with root, the signature check and dracut stubbed: the NVIDIA refusal fails, leaves the entry unchanged and copies nothing; `--force` switches; without a version it picks the newest kernel; unknown options are rejected. dracut runs with `--no-uefi`, and `DRACUT_ARGS` still reach it.
 - **Firmware entry** (`firmware_entry`, `append_boot_order`), with [`fake-efibootmgr`](fake-efibootmgr): finds the entry by its label, or else by its loader path under another name, without case; prefers the labelled entry; ignores other loaders; adds an entry found by its loader to `BootOrder`. When the firmware rejects `BootOrder`, setup doesn't fail, `BootOrder` is unchanged, and the warning says what to do.
+- **`status`, the CA in `db`** (`check_db`): found, missing, no `db` variable at all (keys cleared: says so), and an unreadable CA.
 - **`cachyos-eac boot` and `USE=-systemd`:** the default reboot command is `systemctl reboot`; `boot` sets `BootNext`, then runs the reboot command. The ebuild's `USE=-systemd` edit, applied to the tool, gives `REBOOT=(reboot)` and changes no other line.
 - **Signature check** (`signed_by_ca`), the check `setup` and `sync` run before copying anything to the ESP:
 

@@ -234,6 +234,18 @@ expect_eq "boot: sets BootNext before rebooting" "BootNext: 0003" "$(grep '^Boot
 efibootmgr() { echo "test: blocked the real efibootmgr $*" >&2; return 99; }
 unset FAKE_EFI
 
+# --- status: the CA in db ------------------------------------------------
+
+# An EFI variable file: 4 attribute bytes, then the data
+printf '\x07\x00\x00\x00' > "$WORK/db-with-ca"; printf 'xx\x01\x02\x03\x04yy' >> "$WORK/db-with-ca"
+printf '\x07\x00\x00\x00' > "$WORK/db-without"; printf 'xx\x05\x06yy' >> "$WORK/db-without"
+expect_eq "status: CA found in db" "[ OK ] CachyOS EAC CA is enrolled in db" "$(check_db "$WORK/db-with-ca" 01020304)"
+expect_eq "status: CA missing from db" "[FAIL] CachyOS EAC CA is not enrolled in db" "$(check_db "$WORK/db-without" 01020304)"
+# Keys cleared (issue #1): there is no db variable at all
+expect_eq "status: no db variable says the keys look cleared" \
+	"[FAIL] No Secure Boot db (keys cleared?); enroll the keys with the CachyOS EAC CA" "$(check_db "$WORK/no-such-db" 01020304)"
+expect_eq "status: an unreadable CA is reported" "[FAIL] Could not read the CachyOS EAC CA ($CA)" "$(check_db "$WORK/db-with-ca" "")"
+
 # USE=-systemd: the ebuild's sed must find the REBOOT= line and turn it into reboot(8)
 EBUILD=$(find "$ROOT/app-admin/cachyos-eac-tools" -name 'cachyos-eac-tools-*.ebuild' | sort -V | tail -n1)
 expr=$(grep -o "s/^REBOOT=([^']*" "$EBUILD")

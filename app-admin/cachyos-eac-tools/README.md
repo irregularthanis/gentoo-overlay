@@ -178,12 +178,7 @@ emerge -1 app-admin/cachyos-eac-tools
 
 The only difference is how `cachyos-eac boot` reboots: `reboot` instead of `systemctl reboot`. Nothing else in the tools uses systemd. The flag is on by default, so systemd users need no change. The package doesn't depend on `sys-apps/systemd`, which OpenRC systems can't install next to `sys-apps/systemd-utils`. Installed with `USE=systemd` on a system that isn't running systemd, it prints a warning that says to set the flag.
 
-**libsystemd.** A report ([#1](https://github.com/irregularthanis/gentoo-overlay/issues/1)) said EAC needs `libsystemd.so`. A test on the test machine (2026-12-12, Fortnite through Heroic, in the lobby) didn't support that:
-
-- No game or EAC process had `libsystemd` loaded. Only Wine's own service processes (`winedevice.exe`, `svchost.exe`) did.
-- Heroic runs games through umu in the Steam Runtime 4 container. The runtime ships its own `libsystemd.so.0` and uses the host's only when it is newer, so a host without systemd still has one inside the container.
-
-Running Proton or Wine outside the Steam Runtime may need a `libsystemd.so.0` from the host. Gentoo has none without systemd; the report used a package from another overlay. This hasn't been tested on an OpenRC system yet.
+**Booting works on OpenRC; games don't yet.** A user confirmed on OpenRC that `setup`, the initramfs and `status` work from a clean Secure Boot setup ([#1](https://github.com/irregularthanis/gentoo-overlay/issues/1)). Games still fail: the anti-cheat service Epic installs on the host (`/usr/local/bin/easyanticheat_eos`) is started by systemd through a socket, links `libsystemd.so.0` (`sd_notify`, `sd_listen_fds`, `sd_is_socket_unix`), and its setup program runs `systemctl`. This overlay doesn't provide a replacement yet; see [#23](https://github.com/irregularthanis/gentoo-overlay/issues/23). [eac-openrc](https://github.com/firesand/Gentoo-EAC-v2-Fortnite/tree/main/eac-openrc), a separate project, runs that service under OpenRC.
 
 ## What status checks
 
@@ -191,7 +186,7 @@ Running Proton or Wine outside the Steam Runtime may need a `libsystemd.so.0` fr
 |---|---|
 | Secure Boot, Setup Mode | `SecureBoot` = 1 and `SetupMode` = 0 (EFI variables) |
 | TPM | `/sys/class/tpm/tpm0` is TPM 2.0 with an active SHA-256 PCR bank |
-| CA in db | the exact CachyOS EAC CA certificate is in the firmware's `db` variable |
+| CA in db | the exact CachyOS EAC CA certificate is in the firmware's `db` variable. Without a `db` variable (keys cleared, Setup Mode), it says so |
 | Boot files | systemd-boot and the kernel on the ESP each carry **one** signature, and its certificate chains to the CachyOS EAC CA |
 | Loader entry | the kernel version the entry boots is still installed; a warning if a newer EAC kernel is installed (with a note when the NVIDIA guard holds it back) |
 | Command line | each EAC option is present with the right value (only checked in the EAC boot) |
@@ -212,7 +207,7 @@ In firmware NVRAM: a boot entry labelled "Easy Anti-Cheat (CachyOS kernel)", app
 
 ## Changes
 
-- **0.11:** `USE=-systemd` for OpenRC and other inits: `boot` reboots with `reboot` ([Without systemd](#without-systemd)). `dracut` runs with `--no-uefi`, so `uefi="yes"` in `dracut.conf` no longer turns the initramfs into a unified kernel image, which made the EAC kernel panic. `setup` reuses an existing firmware entry for the EAC loader under another name instead of adding a second one, and warns instead of failing when the firmware rejects the new `BootOrder`. All reported in [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1).
+- **0.11:** `USE=-systemd` for OpenRC and other inits: `boot` reboots with `reboot` ([Without systemd](#without-systemd)). `dracut` runs with `--no-uefi`, so `uefi="yes"` in `dracut.conf` no longer turns the initramfs into a unified kernel image, which made the EAC kernel panic. `setup` reuses an existing firmware entry for the EAC loader under another name instead of adding a second one, and warns instead of failing when the firmware rejects the new `BootOrder`. `status` says when there is no `db` variable at all (Secure Boot keys cleared) instead of calling it unreadable. All reported in [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1).
 - **0.10:** `setup` exited with `tmp: unbound variable` and status 1 after finishing its work; it now exits 0. `remove` also deletes `loader/entries/` and `loader/` when they're empty. Both were found by the [install test](../../scripts/tests/README.md#test_installsh).
 - **0.9:** `sync` refuses to move from a kernel with NVIDIA modules to one without (`--force` overrides). Added `entry-version`, and the entry checks in `status`.
 
