@@ -209,6 +209,9 @@ jobs:
 
       - name: Install QEMU, OVMF, swtpm and virt-firmware
         run: |
+          # The runner image's Microsoft repository isn't needed here, and
+          # when it fails (403, unsigned), apt-get update fails with it
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf swtpm swtpm-tools
           pipx install virt-firmware==26.12
