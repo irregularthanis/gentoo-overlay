@@ -57,6 +57,8 @@ Your normal chain (for example firmware → GRUB → your kernel) gets signed wi
 - An ESP (FAT EFI partition) with about 50 MB free
 - `sys-apps/kmod` with `zstd`, which is the default
 - The ability to change Secure Boot keys in your firmware settings
+- **systemd.** On OpenRC, the EAC boot entry works with `USE=-systemd` on `app-admin/cachyos-eac-tools`, but games need Epic's anti-cheat service, which expects systemd; see [Without systemd](../../app-admin/cachyos-eac-tools/README.md#without-systemd) and [#23](https://github.com/irregularthanis/gentoo-overlay/issues/23).
+- `sys-apps/flatpak` on the host, or the Steam client running, when the game runs in the Steam Runtime container (Heroic, Steam). Epic's setup uses it to install its service on the host. The test machine has `sys-apps/flatpak`.
 
 The guide is written for **GRUB with Gentoo's `installkernel`** (`USE="grub dracut"`). Other boot loaders need different commands for [stage B](#stage-b-sign-your-normal-boot-chain); see the [Gentoo wiki](https://wiki.gentoo.org/wiki/Secure_Boot).
 
@@ -89,6 +91,7 @@ Secure Boot stays **off**. Nothing here changes your normal boot.
 
 ```sh
 echo 'sys-kernel/cachyos-eac-kernel-bin x86-64-v3' > /etc/portage/package.use/cachyos-eac   # AVX2 CPUs; omit for generic x86-64
+echo 'app-admin/cachyos-eac-tools -systemd' >> /etc/portage/package.use/cachyos-eac      # OpenRC and other inits only
 emerge -av sys-kernel/cachyos-eac-kernel-bin
 ```
 
@@ -150,6 +153,8 @@ Expected at this stage: every kernel check is `[ OK ]` (the six command-line opt
 [FAIL] CachyOS EAC CA is not enrolled in db
 [FAIL] PCR 7 event log does not show the CachyOS EAC CA verifying this boot
 ```
+
+If you cleared the Secure Boot keys before starting, the firmware is in Setup Mode with no `db` at all: `[FAIL] Firmware is in Setup Mode` and `[FAIL] No Secure Boot db (keys cleared?)` (tools 0.10 and older: `Secure Boot db variable not readable`) appear in place of the `db` line. That's fine; stage C enrolls the keys.
 
 `No TPM 2.0` also fails if your firmware TPM is off; turn it on in the firmware settings. `[WARN] IOMMU group N (AMD GPU) is identity-mapped` is normal for AMD GPUs.
 
@@ -482,6 +487,11 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 | `cachyos-eac sync`: `the EAC entry boots …, which has NVIDIA modules, but … has none` | The new kernel's NVIDIA modules aren't installed. Install `x11-drivers/cachyos-eac-nvidia-bin` of the same version. If Gentoo lacks the `nvidia-drivers` version it needs, wait for it; `--force` switches without NVIDIA modules. |
 | `emerge`: no ebuilds to satisfy `~x11-drivers/cachyos-eac-nvidia-bin-<version>` or `~x11-drivers/nvidia-drivers-<version>` | `USE=nvidia` stopped a kernel update because its NVIDIA modules or driver aren't available yet. Mask the new kernel version until they are; see [Updating the EAC kernel](#updating-the-eac-kernel). |
 | eclean-kernel: `No vmlinuz found … Aborting` | Its layout detection switched to BLS because of `<ESP>/loader/entries/`. Use `eclean-kernel -L std`; see [Cleaning old kernels with eclean-kernel](#cleaning-old-kernels-with-eclean-kernel). |
+| The EAC kernel panics early, unable to mount the root filesystem, with `uefi="yes"` in `dracut.conf` | Tools 0.10 and older let dracut write a unified kernel image as the EAC initramfs. Update to `cachyos-eac-tools-0.11` and run `cachyos-eac sync`. |
+| `cachyos-eac boot`: `systemctl: command not found` | The system doesn't use systemd. Set `USE=-systemd` on `app-admin/cachyos-eac-tools`; see [Without systemd](../../app-admin/cachyos-eac-tools/README.md#without-systemd). |
+| Two firmware entries start `\EFI\cachyos-eac\systemd-bootx64.efi` | An earlier manual setup made one, and tools 0.10 or older added their own. Keep one: `efibootmgr` lists them; delete the other with `efibootmgr -b <number> -B`. Tools 0.11 reuse an existing entry. |
+| Heroic: "Easy Anti-Cheat service operation failed in a Steam Runtime container. Ensure that the host either has Flatpak installed or the Steam client running." | Epic's setup can't reach the host from the game's container to install its service. Install `sys-apps/flatpak` (Epic's setup uses `flatpak-spawn --host`) or start the Steam client, then launch the game again. |
+| "Easy Anti-Cheat requires a Linux system that uses a current version of systemd." | The system doesn't run systemd. Epic's anti-cheat service needs it; see [#23](https://github.com/irregularthanis/gentoo-overlay/issues/23). |
 | `ryzen_smu`, ZFS or another module is missing in the EAC boot | Out-of-tree modules are unsigned and can't load. Use the normal entry for anything that needs them. |
 
 ## Package details

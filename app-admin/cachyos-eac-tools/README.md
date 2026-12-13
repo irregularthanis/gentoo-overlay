@@ -9,6 +9,7 @@ It never changes firmware keys, never mounts filesystems and never edits `/etc/f
 - [Commands](#commands)
 - [Example output](#example-output)
 - [Settings](#settings)
+- [Without systemd](#without-systemd)
 - [What status checks](#what-status-checks)
 - [Files it writes](#files-it-writes)
 - [Changes](#changes)
@@ -20,10 +21,10 @@ Run as root.
 
 | Command | What it does |
 |---|---|
-| `cachyos-eac setup` | Copies the signed systemd-boot, the kernel and a dracut-built initramfs to the ESP. Writes the loader entry and creates a firmware boot entry at the end of `BootOrder`, so your normal boot stays the default and the entry shows up in firmware boot menus that only list `BootOrder` entries (e.g. ASUS). Safe to re-run. |
+| `cachyos-eac setup` | Copies the signed systemd-boot, the kernel and a dracut-built initramfs to the ESP. Writes the loader entry and creates a firmware boot entry at the end of `BootOrder`, so your normal boot stays the default and the entry shows up in firmware boot menus that only list `BootOrder` entries (e.g. ASUS). An entry that already starts `\EFI\cachyos-eac\systemd-bootx64.efi`, under any name (e.g. from an earlier manual setup), is reused instead of adding a second one (since 0.11). If the firmware rejects the change to `BootOrder`, it warns and finishes (since 0.11). Safe to re-run. |
 | `cachyos-eac sync [version] [--force]` | Rebuilds the initramfs for the newest (or the given) EAC kernel and updates its copy on the ESP and the loader entry. The kernel ebuild runs this after an update. Refuses to move the entry from a kernel with NVIDIA modules to one without, and keeps the current kernel; `--force` switches anyway. |
 | `cachyos-eac sync-loader` | Updates the signed systemd-boot on the ESP. The systemd-boot ebuild runs this after an update. |
-| `cachyos-eac boot` | Sets `BootNext` to the EAC entry and reboots, for one boot. |
+| `cachyos-eac boot` | Sets `BootNext` to the EAC entry and reboots, for one boot: with `systemctl reboot`, or `reboot` with `USE=-systemd` (see [Without systemd](#without-systemd)). |
 | `cachyos-eac entry-version` | Prints the kernel version the EAC entry boots, from the loader entry. Exits 1 if there is none. Used by the kernel ebuild before removing a version. |
 | `cachyos-eac status` | Checks the current boot against EAC Linux v2's requirements. Exits 1 if any check fails. |
 | `cachyos-eac is-set-up` | Exits 0 if set up and the ESP is mounted, 2 if the firmware entry exists but the ESP isn't mounted, 1 if not set up. Used by the ebuilds. |
@@ -46,7 +47,14 @@ Added 0005 to the end of BootOrder (0002,0000,0005)
 Setup done. Enroll the CachyOS EAC CA and enable Secure Boot (see README), then: cachyos-eac boot
 ```
 
-Run again, `setup` only updates the files. It doesn't create a second firmware entry or add it to `BootOrder` twice.
+Run again, `setup` only updates the files. It doesn't create a second firmware entry or add it to `BootOrder` twice. When the entry already exists, it prints `Using the existing firmware boot entry 0005` instead of `Created firmware boot entry …`.
+
+If the firmware rejects the new `BootOrder`, `setup` still finishes and prints (to stderr):
+
+```
+cachyos-eac: warning: the firmware did not accept the new BootOrder 0002,0000,0005.
+cachyos-eac: warning: Boot0005 is set up but not in BootOrder; "cachyos-eac boot" still works on most firmware. If it doesn't, add the entry to the boot order in the firmware setup.
+```
 
 ### `cachyos-eac sync`
 
@@ -155,9 +163,22 @@ All checks passed
 | `ESP` | first mounted vfat at `/efi`, `/boot/efi`, `/boot` | Mount point of the ESP |
 | `KERNEL_DIR` | `<machine-id>/linux-cachyos-eac` | Where the kernel and initramfs go on the ESP, **relative to the ESP root**, e.g. `KERNEL_DIR=cachyos-eac`. Must be a subdirectory. Keep it out of GRUB's view: `grub-mkconfig` scans `/boot` for `kernel-*` and `vmlinuz-*`, and the EAC kernel started from GRUB does not pass EAC. After changing it, run `sync` and delete the old directory. |
 | `CMDLINE` | the running command line | Base kernel command line for the EAC entry. Options that conflict with EAC's (`lockdown`, `lsm`, `iommu*`, `module.sig_enforce`, …) are dropped, and EAC's own are appended. Must contain `root=`. |
-| `DRACUT_ARGS` | none | Extra `dracut` arguments for the EAC initramfs, as a bash array |
+| `DRACUT_ARGS` | none | Extra `dracut` arguments for the EAC initramfs, as a bash array. `dracut` always runs with `--no-uefi` (since 0.11): with `uefi="yes"` in `dracut.conf` it would otherwise write a unified kernel image, which the EAC entry can't boot as its initramfs |
 
 The EAC options always appended: `lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1`. `intel_iommu=on` is added on every CPU, as CachyOS's `eac-setup` does. It has no effect on AMD hardware, but EAC refuses to start a game without it.
+
+## Without systemd
+
+Set `USE=-systemd` on OpenRC and other inits (since 0.11):
+
+```sh
+echo 'app-admin/cachyos-eac-tools -systemd' >> /etc/portage/package.use/cachyos-eac
+emerge -1 app-admin/cachyos-eac-tools
+```
+
+The only difference is how `cachyos-eac boot` reboots: `reboot` instead of `systemctl reboot`. Nothing else in the tools uses systemd. The flag is on by default, so systemd users need no change. The package doesn't depend on `sys-apps/systemd`, which OpenRC systems can't install next to `sys-apps/systemd-utils`. Installed with `USE=systemd` on a system that isn't running systemd, it prints a warning that says to set the flag.
+
+**Booting works on OpenRC; games don't yet.** A user confirmed on OpenRC that `setup`, the initramfs and `status` work from a clean Secure Boot setup ([#1](https://github.com/irregularthanis/gentoo-overlay/issues/1)). Games still fail: the anti-cheat service Epic installs on the host (`/usr/local/bin/easyanticheat_eos`) is started by systemd through a socket, links `libsystemd.so.0` (`sd_notify`, `sd_listen_fds`, `sd_is_socket_unix`), and its setup program runs `systemctl`. This overlay doesn't provide a replacement yet; see [#23](https://github.com/irregularthanis/gentoo-overlay/issues/23). [eac-openrc](https://github.com/firesand/Gentoo-EAC-v2-Fortnite/tree/main/eac-openrc), a separate project, runs that service under OpenRC.
 
 ## What status checks
 
@@ -165,7 +186,7 @@ The EAC options always appended: `lockdown=integrity lsm=landlock,lockdown,yama,
 |---|---|
 | Secure Boot, Setup Mode | `SecureBoot` = 1 and `SetupMode` = 0 (EFI variables) |
 | TPM | `/sys/class/tpm/tpm0` is TPM 2.0 with an active SHA-256 PCR bank |
-| CA in db | the exact CachyOS EAC CA certificate is in the firmware's `db` variable |
+| CA in db | the exact CachyOS EAC CA certificate is in the firmware's `db` variable. Without a `db` variable (keys cleared, Setup Mode), it says so |
 | Boot files | systemd-boot and the kernel on the ESP each carry **one** signature, and its certificate chains to the CachyOS EAC CA |
 | Loader entry | the kernel version the entry boots is still installed; a warning if a newer EAC kernel is installed (with a note when the NVIDIA guard holds it back) |
 | Command line | each EAC option is present with the right value (only checked in the EAC boot) |
@@ -186,6 +207,7 @@ In firmware NVRAM: a boot entry labelled "Easy Anti-Cheat (CachyOS kernel)", app
 
 ## Changes
 
+- **0.11:** `USE=-systemd` for OpenRC and other inits: `boot` reboots with `reboot` ([Without systemd](#without-systemd)). `dracut` runs with `--no-uefi`, so `uefi="yes"` in `dracut.conf` no longer turns the initramfs into a unified kernel image, which made the EAC kernel panic. `setup` reuses an existing firmware entry for the EAC loader under another name instead of adding a second one, and warns instead of failing when the firmware rejects the new `BootOrder`. `status` says when there is no `db` variable at all (Secure Boot keys cleared) instead of calling it unreadable. All reported in [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1).
 - **0.10:** `setup` exited with `tmp: unbound variable` and status 1 after finishing its work; it now exits 0. `remove` also deletes `loader/entries/` and `loader/` when they're empty. Both were found by the [install test](../../scripts/tests/README.md#test_installsh).
 - **0.9:** `sync` refuses to move from a kernel with NVIDIA modules to one without (`--force` overrides). Added `entry-version`, and the entry checks in `status`.
 

@@ -142,13 +142,17 @@ phase_setup() {
 
 	# Fixtures for the esp-* phases, part of the baseline so they don't count
 	# as leftovers: mkfs.vfat, a machine id, /efi, and stand-ins for
-	# efibootmgr and systemctl (a container has no EFI variables and no init)
+	# efibootmgr, systemctl and reboot (a container has no EFI variables and
+	# no init). /usr/local/sbin comes before /sbin in PATH.
 	emerge --noreplace sys-fs/dosfstools
 	[[ -s /etc/machine-id ]] || od -An -N16 -tx1 /dev/urandom | tr -d ' \n' > /etc/machine-id
 	mkdir -p /efi /usr/local/sbin /usr/local/bin
 	install -m755 "$OVERLAY/scripts/tests/fake-efibootmgr" /usr/local/sbin/efibootmgr
 	printf '#!/bin/sh\necho "$*" >> %s/systemctl.log\n' "$STATE" > /usr/local/bin/systemctl
 	chmod 755 /usr/local/bin/systemctl
+	# shellcheck disable=SC2016 # $* belongs to the stand-in, not this script
+	printf '#!/bin/sh\necho "reboot${*:+ $*}" >> %s/reboot.log\n' "$STATE" > /usr/local/sbin/reboot
+	chmod 755 /usr/local/sbin/reboot
 
 	# Anything depclean would remove anyway isn't part of the baseline
 	emerge --depclean
@@ -419,6 +423,25 @@ phase_esp_commands() {
 	t_check "boot sets BootNext to the EAC entry" grep -qx "BootNext: $num" "$FAKE_EFI"
 	t_check "boot reboots" grep -qx reboot "$STATE/systemctl.log"
 	sed -i '/^BootNext:/d' "$FAKE_EFI"
+
+	# USE=-systemd (OpenRC, like this container): boot reboots with reboot(8)
+	echo 'app-admin/cachyos-eac-tools -systemd' > /etc/portage/package.use/eac-tools
+	emerge --oneshot app-admin/cachyos-eac-tools
+	: > "$STATE/systemctl.log"; : > "$STATE/reboot.log"
+	# The container is privileged: never let it reach the real reboot
+	if [[ $(command -v reboot) != /usr/local/sbin/reboot ]]; then
+		t_fail "USE=-systemd: reboot is $(command -v reboot), not the stand-in; not running boot"
+		return
+	fi
+	cachyos-eac boot
+	t_check "USE=-systemd: boot sets BootNext to the EAC entry" grep -qx "BootNext: $num" "$FAKE_EFI"
+	t_check "USE=-systemd: boot reboots with reboot(8)" grep -qx reboot "$STATE/reboot.log"
+	t_check "USE=-systemd: boot doesn't call systemctl" test ! -s "$STATE/systemctl.log"
+	sed -i '/^BootNext:/d' "$FAKE_EFI"
+	# Back to the default USE for the remaining steps
+	rm -f /etc/portage/package.use/eac-tools
+	emerge --oneshot app-admin/cachyos-eac-tools
+	t_check "USE=systemd again: the tool reboots with systemctl" grep -qx 'REBOOT=(systemctl reboot)' /usr/sbin/cachyos-eac
 
 	# sync-loader replaces a changed copy
 	echo x >> "$SDBOOT_ESP"

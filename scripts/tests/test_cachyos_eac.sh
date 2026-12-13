@@ -41,6 +41,20 @@ expect_rc() { # name expected-rc command...
 source <(sed -e 's#^CONF=.*#CONF=/nonexistent#' -e '/^case \${1:-} in/,$d' "$TOOL")
 set +e  # the tool sets -e; the tests check exit codes themselves
 
+# Never let the tool under test power off the machine running the tests, even
+# a version that ignores REBOOT (0.10 called "systemctl reboot" directly, and
+# a desktop session may reboot without a password). Functions take precedence
+# over commands, so these catch every call by name. efibootmgr is replaced
+# with the stand-in wherever a test needs it.
+REBOOT_LOG=$WORK/reboot.log
+systemctl() { echo "systemctl $*" >> "$REBOOT_LOG"; echo "test: blocked systemctl $*" >&2; return 99; }
+reboot() { echo "reboot $*" >> "$REBOOT_LOG"; echo "test: blocked reboot $*" >&2; return 99; }
+shutdown() { echo "shutdown $*" >> "$REBOOT_LOG"; echo "test: blocked shutdown $*" >&2; return 99; }
+poweroff() { echo "poweroff $*" >> "$REBOOT_LOG"; echo "test: blocked poweroff $*" >&2; return 99; }
+halt() { echo "halt $*" >> "$REBOOT_LOG"; echo "test: blocked halt $*" >&2; return 99; }
+loginctl() { echo "loginctl $*" >> "$REBOOT_LOG"; echo "test: blocked loginctl $*" >&2; return 99; }
+efibootmgr() { echo "test: blocked the real efibootmgr $*" >&2; return 99; }
+
 # --- eac_cmdline ---------------------------------------------------------
 
 EAC="lockdown=integrity lsm=landlock,lockdown,yama,integrity,bpf iommu.passthrough=0 intel_iommu=on module.sig_enforce=1 sysctl.kernel.kexec_load_disabled=1"
@@ -145,7 +159,104 @@ sync_from_caller() ( # like setup: cmd_sync inside another function
 	caller "$@" 2>&1
 )
 expect_eq "sync: a caller of sync returns cleanly (as setup does)" "after sync" "$(sync_from_caller 7.3.8-1-cachyos-eac)"
+
+# dracut must build a plain initramfs even with uefi="yes" in dracut.conf
+# (issue #1: the UKI it wrote instead made the EAC kernel panic)
+dracut_args_in_sync() ( # prints the arguments cmd_sync passed to dracut
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	find_esp() { echo "$FAKE/esp"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	dracut() { echo "$*" > "$WORK/dracut.args"; : > "${*: -1}"; }
+	CMDLINE="root=UUID=abc ro" KERNEL_DIR="" DRACUT_ARGS=(--hostonly)
+	cmd_sync 7.3.8-1-cachyos-eac >/dev/null 2>&1 || exit 1
+	cat "$WORK/dracut.args"
+)
+args=$(dracut_args_in_sync)
+if [[ " $args " == *" --no-uefi "* ]]; then ok "sync: dracut runs with --no-uefi"; else nok "sync: dracut runs with --no-uefi (got: $args)"; fi
+if [[ " $args " == *" --hostonly "* ]]; then ok "sync: DRACUT_ARGS still reach dracut"; else nok "sync: DRACUT_ARGS still reach dracut (got: $args)"; fi
 MODULES_DIR=/lib/modules
+
+# --- firmware_entry, append_boot_order (fake-efibootmgr) ------------------
+
+export FAKE_EFI=$WORK/efivars
+efibootmgr() { "$ROOT/scripts/tests/fake-efibootmgr" "$@"; }
+GENTOO_ENTRY='Boot0000* Gentoo	HD(1,GPT)/\EFI\gentoo\grubx64.efi'
+
+printf 'BootOrder: 0000\n%s\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_eq "firmware_entry: empty when there is no EAC entry" "" "$(firmware_entry)"
+
+printf 'BootOrder: 0000\n%s\nBoot0003* Easy Anti-Cheat (CachyOS kernel)\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_eq "firmware_entry: finds the entry by its label" "0003" "$(firmware_entry)"
+
+# Left by an earlier manual setup under another name (issue #1)
+printf 'BootOrder: 0000\n%s\nBoot0004* CachyOS EAC\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_eq "firmware_entry: finds an entry under another name by its loader" "0004" "$(firmware_entry)"
+printf 'BootOrder: 0000\n%s\nBoot0005* eac\tHD(1,GPT)/\\EFI\\CACHYOS-EAC\\SYSTEMD-BOOTX64.EFI\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_eq "firmware_entry: compares the loader path without case" "0005" "$(firmware_entry)"
+printf 'BootOrder: 0000\n%s\nBoot0004* CachyOS EAC\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\nBoot0006* Easy Anti-Cheat (CachyOS kernel)\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_eq "firmware_entry: prefers the entry with our label" "0006" "$(firmware_entry)"
+printf 'BootOrder: 0000\n%s\nBoot0007* Other\tHD(1,GPT)/\\EFI\\cachyos-eac-old\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_eq "firmware_entry: ignores other loaders" "" "$(firmware_entry)"
+
+printf 'BootOrder: 0000\n%s\nBoot0004* CachyOS EAC\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+append_boot_order >/dev/null
+expect_eq "append_boot_order: adds the entry found by its loader" "BootOrder: 0000,0004" "$(grep '^BootOrder:' "$FAKE_EFI")"
+
+# Firmware that rejects BootOrder changes (issue #1): setup goes on, with a warning
+printf 'BootOrder: 0000\n%s\nBoot0003* Easy Anti-Cheat (CachyOS kernel)\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+efibootmgr() {
+	[[ " $* " == *" --bootorder "* ]] && { echo "Could not set BootOrder: Invalid argument" >&2; return 5; }
+	"$ROOT/scripts/tests/fake-efibootmgr" "$@"
+}
+expect_rc "append_boot_order: a rejected BootOrder doesn't fail setup" 0 append_boot_order
+out=$(append_boot_order 2>&1 >/dev/null)
+if [[ $out == *"did not accept the new BootOrder 0000,0003"* && $out == *"firmware setup"* ]]; then
+	ok "append_boot_order: warns and says what to do when the firmware rejects BootOrder"
+else
+	nok "append_boot_order: warns and says what to do when the firmware rejects BootOrder (got: $out)"
+fi
+expect_eq "append_boot_order: BootOrder unchanged after the rejection" "BootOrder: 0000" "$(grep '^BootOrder:' "$FAKE_EFI")"
+
+# --- boot: REBOOT, and the ebuild's USE=-systemd edit ---------------------
+
+expect_eq "boot: reboots with systemctl by default" "systemctl reboot" "${REBOOT[*]}"
+efibootmgr() { "$ROOT/scripts/tests/fake-efibootmgr" "$@"; }
+boot_in_fake() ( # runs cmd_boot with REBOOT replaced; prints what it ran
+	need_root() { :; }
+	is_set_up() { return 0; }
+	REBOOT=(echo REBOOTED)
+	cmd_boot 2>&1
+)
+out=$(boot_in_fake)
+if [[ $out == *REBOOTED* ]]; then ok "boot: runs the REBOOT command"; else nok "boot: runs the REBOOT command (got: $out)"; fi
+expect_eq "boot: sets BootNext before rebooting" "BootNext: 0003" "$(grep '^BootNext:' "$FAKE_EFI")"
+efibootmgr() { echo "test: blocked the real efibootmgr $*" >&2; return 99; }
+unset FAKE_EFI
+
+# --- status: the CA in db ------------------------------------------------
+
+# An EFI variable file: 4 attribute bytes, then the data
+printf '\x07\x00\x00\x00' > "$WORK/db-with-ca"; printf 'xx\x01\x02\x03\x04yy' >> "$WORK/db-with-ca"
+printf '\x07\x00\x00\x00' > "$WORK/db-without"; printf 'xx\x05\x06yy' >> "$WORK/db-without"
+expect_eq "status: CA found in db" "[ OK ] CachyOS EAC CA is enrolled in db" "$(check_db "$WORK/db-with-ca" 01020304)"
+expect_eq "status: CA missing from db" "[FAIL] CachyOS EAC CA is not enrolled in db" "$(check_db "$WORK/db-without" 01020304)"
+# Keys cleared (issue #1): there is no db variable at all
+expect_eq "status: no db variable says the keys look cleared" \
+	"[FAIL] No Secure Boot db (keys cleared?); enroll the keys with the CachyOS EAC CA" "$(check_db "$WORK/no-such-db" 01020304)"
+expect_eq "status: an unreadable CA is reported" "[FAIL] Could not read the CachyOS EAC CA ($CA)" "$(check_db "$WORK/db-with-ca" "")"
+
+# USE=-systemd: the ebuild's sed must find the REBOOT= line and turn it into reboot(8)
+EBUILD=$(find "$ROOT/app-admin/cachyos-eac-tools" -name 'cachyos-eac-tools-*.ebuild' | sort -V | tail -n1)
+expr=$(grep -o "s/^REBOOT=([^']*" "$EBUILD")
+if [[ -n $expr ]]; then
+	expect_eq "ebuild USE=-systemd: the installed tool reboots with reboot(8)" "REBOOT=(reboot)" \
+		"$(sed -e "$expr" "$TOOL" | grep '^REBOOT=')"
+	expect_eq "ebuild USE=-systemd: only the REBOOT= line changes" "1" \
+		"$(diff <(sed -e "$expr" "$TOOL") "$TOOL" | grep -c '^<')"
+else
+	nok "ebuild USE=-systemd: no REBOOT= sed expression in $EBUILD"
+fi
 
 # --- signed_by_ca --------------------------------------------------------
 
@@ -227,6 +338,12 @@ extendedKeyUsage=codeSigning"
 		nok "signature tests: CachyOS files not found in the downloaded packages"
 	fi
 	cd "$ROOT" || exit 1
+fi
+
+if [[ -s $REBOOT_LOG ]]; then
+	nok "no test reached a reboot or power command (blocked: $(paste -sd';' "$REBOOT_LOG"))"
+else
+	ok "no test reached a reboot or power command"
 fi
 
 echo

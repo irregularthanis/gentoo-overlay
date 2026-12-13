@@ -15,6 +15,11 @@ CONF=/etc/cachyos-eac.conf
 CA=/usr/share/cachyos-eac/cachyos-eac-ca.crt
 SDBOOT=/usr/lib/cachyos-eac/systemd-bootx64.efi.signed
 LABEL="Easy Anti-Cheat (CachyOS kernel)"
+# Path of the loader on the ESP, as the firmware boot entry names it
+LOADER='\EFI\cachyos-eac\systemd-bootx64.efi'
+# How "cachyos-eac boot" reboots. The ebuild sets REBOOT=(reboot) with
+# USE=-systemd (OpenRC and other inits).
+REBOOT=(systemctl reboot)
 MODULES_DIR=/lib/modules
 EFI_GLOBAL=8be4df61-93ca-11d2-aa0d-00e098032b8c
 EFI_DB=d719b2cb-3d3a-4596-a3bc-dad00e67656f
@@ -234,7 +239,11 @@ cmd_sync() {
 	# it after its first run.
 	tmp=$(mktemp -d); trap 'rm -rf "$tmp"; trap - RETURN' RETURN
 	echo "Building initramfs for $kv"
-	dracut --force --kver "$kv" "${DRACUT_ARGS[@]}" "$tmp/initramfs" >/dev/null
+	# --no-uefi: with uefi="yes" in dracut.conf, dracut would write a unified
+	# kernel image instead, which systemd-boot can't load as an initrd (the
+	# kernel then panics without a root filesystem). The EAC entry needs the
+	# CachyOS-signed vmlinuz and a plain initramfs.
+	dracut --force --no-uefi --kver "$kv" "${DRACUT_ARGS[@]}" "$tmp/initramfs" >/dev/null
 
 	install -d "$dir"
 	install -m644 "$MODULES_DIR/$kv/vmlinuz" "$dir/vmlinuz.new"
@@ -250,8 +259,16 @@ cmd_sync() {
 	echo "Updated $dir and loader/entries/cachyos-eac.conf ($kv)"
 }
 
+# The firmware boot entry for the EAC loader: the one with our label, or else
+# one that starts our loader under another name (left by an earlier manual
+# setup), so setup reuses it instead of adding a second entry. The loader path
+# is compared without case, as FAT and some firmware ignore it.
 firmware_entry() {
-	efibootmgr | grep -F "$LABEL" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1
+	local list num
+	list=$(efibootmgr)
+	num=$(grep -F "$LABEL" <<<"$list" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1)
+	[[ -n $num ]] || num=$(grep -iF "$LOADER" <<<"$list" | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\).*/\1/p' | head -n1)
+	echo "$num"
 }
 
 # Put the EAC entry last in BootOrder. Some firmware (e.g. ASUS/AMI) only lists
@@ -264,7 +281,14 @@ append_boot_order() {
 	if [[ ,$order, == *,$num,* ]]; then
 		return 0
 	fi
-	efibootmgr --quiet --bootorder "${order:+$order,}$num"
+	# Some firmware rejects changes to BootOrder. The entry still exists and
+	# "cachyos-eac boot" (BootNext) doesn't need it in BootOrder, so say what
+	# to do instead of failing setup.
+	if ! efibootmgr --quiet --bootorder "${order:+$order,}$num"; then
+		echo "cachyos-eac: warning: the firmware did not accept the new BootOrder ${order:+$order,}$num." >&2
+		echo "cachyos-eac: warning: Boot$num is set up but not in BootOrder; \"cachyos-eac boot\" still works on most firmware. If it doesn't, add the entry to the boot order in the firmware setup." >&2
+		return 0
+	fi
 	echo "Added $num to the end of BootOrder (${order:+$order,}$num)"
 }
 
@@ -275,12 +299,16 @@ cmd_setup() {
 	esp=$(find_esp)
 	cmd_sync_loader
 	cmd_sync
-	if [[ -z $(firmware_entry) ]]; then
+	local num
+	num=$(firmware_entry)
+	if [[ -n $num ]]; then
+		echo "Using the existing firmware boot entry $num"
+	else
 		src=$(findmnt -fno SOURCE --mountpoint "$esp")
 		disk=/dev/$(lsblk -no PKNAME "$src")
 		part=$(cat "/sys/class/block/${src##*/}/partition")
 		efibootmgr --quiet --create-only --disk "$disk" --part "$part" \
-			--label "$LABEL" --loader '\EFI\cachyos-eac\systemd-bootx64.efi'
+			--label "$LABEL" --loader "$LOADER"
 		echo "Created firmware boot entry \"$LABEL\""
 	fi
 	append_boot_order
@@ -296,7 +324,7 @@ cmd_boot() {
 	num=$(firmware_entry); [[ -n $num ]] || die "no firmware entry \"$LABEL\""
 	efibootmgr --quiet --bootnext "$num"
 	echo "BootNext set to $num; rebooting"
-	systemctl reboot
+	"${REBOOT[@]}"
 }
 
 cmd_remove() {
@@ -329,6 +357,24 @@ efivar_byte() {
 	[[ -r $f ]] && od -An -tu1 -j4 -N1 "$f" | tr -d ' '
 }
 
+# check_db DBVAR CAHEX: the CachyOS EAC CA (as hex DER) in the firmware's db
+# variable. Reading the variable directly avoids depending on sbctl's export
+# format. With the Secure Boot keys cleared (Setup Mode), db doesn't exist.
+check_db() {
+	local dbvar=$1 cahex=$2
+	if [[ -z $cahex ]]; then
+		fail "Could not read the CachyOS EAC CA ($CA)"
+	elif [[ ! -e $dbvar ]]; then
+		fail "No Secure Boot db (keys cleared?); enroll the keys with the CachyOS EAC CA"
+	elif [[ ! -r $dbvar ]]; then
+		fail "Secure Boot db variable not readable ($dbvar)"
+	elif xxd -p "$dbvar" | tr -d '\n' | grep -qF "$cahex"; then
+		pass "CachyOS EAC CA is enrolled in db"
+	else
+		fail "CachyOS EAC CA is not enrolled in db"
+	fi
+}
+
 opt_set() { tr ' ' '\n' </proc/cmdline | grep "^${1%%=*}=" | tail -n1 | grep -qxF "$1"; }
 
 cmd_status() {
@@ -348,19 +394,7 @@ cmd_status() {
 	[[ -r $CA ]] || { fail "$CA missing (app-crypt/cachyos-eac-signing-key)"; summary; }
 	der=$(mktemp); trap 'rm -f "$der"' EXIT
 	openssl x509 -in "$CA" -outform DER -out "$der"
-	# Look for the exact certificate in the firmware's db variable. Reading the
-	# variable directly avoids depending on sbctl's export format.
-	local dbvar=/sys/firmware/efi/efivars/db-$EFI_DB cahex
-	cahex=$(xxd -p "$der" | tr -d '\n')
-	if [[ -z $cahex ]]; then
-		fail "Could not read the CachyOS EAC CA ($CA)"
-	elif [[ ! -r $dbvar ]]; then
-		fail "Secure Boot db variable not readable ($dbvar)"
-	elif xxd -p "$dbvar" | tr -d '\n' | grep -qF "$cahex"; then
-		pass "CachyOS EAC CA is enrolled in db"
-	else
-		fail "CachyOS EAC CA is not enrolled in db"
-	fi
+	check_db "/sys/firmware/efi/efivars/db-$EFI_DB" "$(xxd -p "$der" | tr -d '\n')"
 
 	esp=$(find_esp 2>/dev/null) || { fail "No ESP found"; summary; }
 	for f in "$esp/EFI/cachyos-eac/systemd-bootx64.efi" "$(entry_dir "$esp")/vmlinuz"; do
