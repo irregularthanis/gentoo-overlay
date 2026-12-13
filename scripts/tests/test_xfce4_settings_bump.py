@@ -135,8 +135,17 @@ class TestRealFiles(unittest.TestCase):
         self.assertTrue(patch.is_file(), patch)
         header, body = xbump.split_patch(patch.read_text())
         self.assertIn(f"Against {PN} {REAL_PV}.", header)
+        # The dialog, the display settings backends and xfsettingsd (since the
+        # rework after the upstream review)
         self.assertEqual(xbump.patched_files(body),
-                         ["common/resources/display-dialog.glade", "dialogs/display-settings/main.c"])
+                         ["common/resources/display-dialog.glade",
+                          "dialogs/display-settings/display-settings-wayland.c",
+                          "dialogs/display-settings/display-settings-x11.c",
+                          "dialogs/display-settings/display-settings.c",
+                          "dialogs/display-settings/display-settings.h",
+                          "dialogs/display-settings/main.c",
+                          "xfsettingsd/displays-wayland.c",
+                          "xfsettingsd/displays-x11.c"])
 
     def test_docs_carry_the_current_version(self):
         row = next(line for line in (ROOT / "README.md").read_text().splitlines()
