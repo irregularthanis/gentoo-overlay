@@ -5,6 +5,7 @@
 - [test_bump.py](#test_bumppy)
 - [test_cachyos_eac.sh](#test_cachyos_eacsh)
 - [test_install.sh](#test_installsh)
+- [test_vm_boot.sh](#test_vm_bootsh)
 - [verify_signatures.sh](#verify_signaturessh)
 - [Checks in the CachyOS bump workflow](#checks-in-the-cachyos-bump-workflow)
 - [xfce4-settings](#xfce4-settings)
@@ -38,6 +39,7 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | `test_bump.py` | ✅ | ✅ |
 | `test_cachyos_eac.sh` | ✅ | |
 | `test_install.sh` (install, check, remove, depclean, check for leftovers) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
+| `test_vm_boot.sh` (the EAC entry booted in a VM under Secure Boot) | ✅ pull requests and manual runs | |
 | shellcheck (tool, scripts, tests) | ✅ | |
 | pkgcheck (dependency checks relaxed for the NVIDIA package, see below) | ✅ | ✅ |
 | `verify_signatures.sh` on the downloaded packages | | ✅ |
@@ -85,7 +87,7 @@ From the repository root:
 # CachyOS EAC packages
 python3 -m unittest discover -s scripts/tests -p test_bump.py -v
 scripts/tests/test_cachyos_eac.sh
-shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/verify_signatures.sh
+shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/test_vm_boot.sh scripts/tests/verify_signatures.sh
 
 # xfce4-settings
 python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py -v
@@ -216,6 +218,39 @@ To run it by hand, use a container you delete afterwards:
 ```sh
 docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
   bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_install.sh all'
+```
+
+## test_vm_boot.sh
+
+Boots the EAC entry in a virtual machine the way firmware does on real hardware, and checks it with `cachyos-eac status` inside the machine. Nothing else in the tests boots it.
+
+**The disks** are built in Gentoo's stage3 image (privileged, for the loop device). The packages are installed as in [test_install.sh](#test_installsh), with the x86-64-v3 kernel build if CachyOS's mirror has it. `cachyos-eac setup` writes the EAC entry to a 512 MiB ESP image, with a generic initramfs (`--no-hostonly`). The container becomes the root filesystem image, without the Gentoo repository, the caches, and the install test's stand-ins for `efibootmgr`, `systemctl` and `reboot`. Its PID 1 (`init=`) is a script that runs `status`, prints the result on the serial console and powers off.
+
+**The machine** is QEMU with KVM on the runner:
+
+- OVMF's Secure Boot build, with test PK and KEK keys and only the CachyOS EAC CA in `db`, made with `virt-fw-vars` (no Microsoft keys);
+- swtpm as a TPM 2.0, so the firmware writes a real PCR 7 event log;
+- QEMU's Intel IOMMU (`intel-iommu`);
+- the kernel command line from the entry, plus the serial console, `ignore_loglevel` and `panic=-1`.
+
+| Boot | Expected |
+|---|---|
+| The EAC entry | The firmware starts systemd-boot, which starts the EAC kernel; the machine reaches its root filesystem, and `status` passes every check (Secure Boot, the CA in `db`, the signatures, the command line, lockdown, module signatures, kexec, BTF, IOMMU translating, PCR 7) and exits 0 |
+| `db` without the CachyOS EAC CA | The firmware refuses systemd-boot (`Access Denied`); no kernel starts |
+| The kernel signed only by another key | systemd-boot starts; the firmware refuses the kernel (`Access denied`) |
+| The kernel with a second signature next to CachyOS's | The firmware starts it; `status` fails it (`2 signatures, EAC needs the CachyOS signature only`) and exits 1 |
+| An EFI program as the initramfs, like the unified kernel image of [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1) | The kernel starts, can't unpack the initramfs and panics without a root filesystem |
+| `setup` and `boot` with the firmware's boot variables (two boots) | The first boot, through the firmware's fallback loader, runs `cachyos-eac setup` with the real `efibootmgr`, deletes the fallback and runs `cachyos-eac boot`. The second boot comes from the new entry through `BootNext` (`BootCurrent` is that entry, `BootNext` is used up, the entry is last in `BootOrder`). `status` passes there, and `cachyos-eac remove` deletes the firmware entry and the EAC files from the ESP |
+
+The serial console logs are kept as the run's `vm-boot-serial` artifact. Epic's own check of the boot can't be tested this way: it needs Epic's servers and a running game.
+
+To run it locally (Docker, QEMU with KVM, OVMF, swtpm and `virt-fw-vars`; the image needs about 3 GB):
+
+```sh
+mkdir -p /tmp/vm
+docker run --rm --privileged -v "$PWD:/overlay:ro" -v /tmp/vm:/out docker.io/gentoo/stage3:latest \
+  bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_vm_boot.sh image /out'
+scripts/tests/test_vm_boot.sh boot /tmp/vm
 ```
 
 ## verify_signatures.sh

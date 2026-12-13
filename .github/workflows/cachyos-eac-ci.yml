@@ -236,5 +236,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: vm-boot-serial
-          path: ${{ runner.temp }}/vm/run-*/serial.log
+          path: |
+            ${{ runner.temp }}/vm/run-*/serial.log
+            ${{ runner.temp }}/vm/nvram/run*/serial.log
           if-no-files-found: ignore

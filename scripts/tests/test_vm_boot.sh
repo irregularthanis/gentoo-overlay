@@ -44,7 +44,13 @@ write_init() {
 	#!/bin/bash
 	# PID 1 in the EAC boot test: checks this boot with "cachyos-eac status",
 	# prints the result on the serial console and powers the machine off.
-	export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+	#
+	# With /efi/eac-vm-setup on the ESP, it instead runs "cachyos-eac setup"
+	# against the firmware's real boot variables, removes the firmware's
+	# fallback loader so only those entries can boot, and runs
+	# "cachyos-eac boot". With /efi/eac-vm-remove, it runs
+	# "cachyos-eac remove" after the status check.
+	export PATH=/run/vm-bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 	mnt() { mountpoint -q "\$3" || mount -t "\$1" "\$2" "\$3"; }
 	mnt proc proc /proc
 	mnt sysfs sysfs /sys
@@ -53,15 +59,49 @@ write_init() {
 	mnt tmpfs tmpfs /tmp
 	mnt securityfs securityfs /sys/kernel/security
 	mnt efivarfs efivarfs /sys/firmware/efi/efivars
+	# dracut (in setup) writes to /var/tmp; the root filesystem is read-only
+	mount -t tmpfs tmpfs /var/tmp
+	# Without an init system, systemctl and reboot restart through sysrq
+	mkdir -p /run/vm-bin
+	# shellcheck disable=SC2016 # \$0 and \$* belong to the stand-in
+	printf '#!/bin/sh\necho "$MARK restart (\$0 \$*)"\nsync\necho b > /proc/sysrq-trigger\n' > /run/vm-bin/systemctl
+	cp /run/vm-bin/systemctl /run/vm-bin/reboot
+	chmod 755 /run/vm-bin/systemctl /run/vm-bin/reboot
 	# There is no udev here: load what status needs by hand
 	modprobe -a vfat nls_cp437 nls_iso8859_1 tpm_tis tpm_crb 2>/dev/null
 	for _ in \$(seq 50); do [[ -e /sys/class/tpm/tpm0 ]] && break; sleep 0.1; done
 	mount -t vfat -o ro "\$(blkid -L ESP)" /efi
 	echo "$MARK kernel \$(uname -r)"
 	echo "$MARK cmdline \$(cat /proc/cmdline)"
+	if [[ -e /efi/eac-vm-setup ]]; then
+		mount -o remount,rw /efi
+		rm /efi/eac-vm-setup
+		echo "$MARK setup begin"
+		efibootmgr
+		cachyos-eac setup
+		echo "$MARK setup end rc=\$?"
+		rm -f /efi/EFI/BOOT/BOOTX64.EFI
+		efibootmgr
+		sync
+		echo "$MARK boot begin"
+		cachyos-eac boot
+		echo "$MARK boot end rc=\$?"
+		sync
+		echo o > /proc/sysrq-trigger
+	fi
+	echo "$MARK firmware \$(efibootmgr | grep -E '^Boot(Current|Next|Order):' | tr '\n' ' ')"
 	echo "$MARK status begin"
 	cachyos-eac status
 	echo "$MARK status end rc=\$?"
+	if [[ -e /efi/eac-vm-remove ]]; then
+		mount -o remount,rw /efi
+		rm /efi/eac-vm-remove
+		echo "$MARK remove begin"
+		cachyos-eac remove
+		echo "$MARK remove end rc=\$?"
+		efibootmgr
+		echo "$MARK esp \$(find /efi -type f | sort | tr '\n' ' ')"
+	fi
 	sync
 	echo o > /proc/sysrq-trigger
 	sleep 5
@@ -104,6 +144,11 @@ variant_foreign_kernel() {
 variant_double_signed_kernel() {
 	sbsign --key "$KEYS/test.key" --cert "$KEYS/test.crt" --output "$1/vmlinuz.new" "$1/vmlinuz" >/dev/null
 	mv "$1/vmlinuz.new" "$1/vmlinuz"
+}
+# Phase 3: setup and boot inside the machine, then status and remove
+variant_nvram() {
+	: > /mnt/esp/eac-vm-setup
+	: > /mnt/esp/eac-vm-remove
 }
 # An EFI program where the initramfs belongs, like the unified kernel image
 # dracut wrote with uefi="yes" before cachyos-eac 0.11 (issue #1)
@@ -162,7 +207,7 @@ phase_image() {
 	KEYS=$(mktemp -d)
 	openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=EAC VM test signing key" \
 		-keyout "$KEYS/test.key" -out "$KEYS/test.crt" 2>/dev/null
-	for v in foreign_kernel double_signed_kernel efi_initramfs; do variant "$v"; done
+	for v in foreign_kernel double_signed_kernel efi_initramfs nvram; do variant "$v"; done
 	rm -rf "$KEYS"
 
 	# The root filesystem: this container, without the Gentoo repository, the
@@ -175,6 +220,8 @@ phase_image() {
 		--exclude=./var/tmp --exclude=./tmp \
 		-cf - . | tar -C "$staging" --numeric-owner -xf -
 	mkdir -p "$staging"/{proc,sys,dev,run,tmp,efi,var/tmp}
+	# test_install.sh setup's stand-ins: the machine has real EFI variables
+	rm -f "$staging/usr/local/sbin/efibootmgr" "$staging/usr/local/bin/systemctl" "$staging/usr/local/sbin/reboot"
 	chmod 1777 "$staging/tmp" "$staging/var/tmp"
 	du -sh "$staging"
 	rm -f "$out/root.img"
@@ -190,20 +237,26 @@ OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 # Owner GUID of the test keys
 OWNER=6b8e7c9a-1f2d-4e3b-9a5c-0d1e2f3a4b5c
 
-# boot_vm DIR CA ESP SECONDS: Secure Boot variables with a test PK and KEK and
-# only CA in db, a fresh swtpm, then QEMU with the ESP image ESP until the
-# machine powers off or SECONDS pass. The serial console goes to
+# boot_vm DIR CA ESP SECONDS [VARS]: Secure Boot variables with a test PK and
+# KEK and only CA in db, a fresh swtpm, then QEMU with the ESP image ESP until
+# the machine powers off or SECONDS pass. The serial console goes to
 # DIR/serial.log; BOOT_RC is QEMU's exit status (124 on the time limit).
+# Without VARS, the variables are new and the ESP's changes are discarded.
+# With VARS, that variable store is used (created the first time) and the
+# ESP keeps its changes, so a second boot continues where the first stopped.
 boot_vm() {
-	local dir=$1 ca=$2 esp=$3 limit=$4 rc=0
+	local dir=$1 ca=$2 esp=$3 limit=$4 vars=${5:-} snapshot=on rc=0
 	mkdir -p "$dir/tpm"
-	for k in pk kek; do
-		openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=EAC VM test ${k^^}" \
-			-keyout "$dir/$k.key" -out "$dir/$k.pem" 2>/dev/null
-	done
-	virt-fw-vars --input "$OVMF_VARS" --output "$dir/vars.fd" \
-		--set-pk "$OWNER" "$dir/pk.pem" --add-kek "$OWNER" "$dir/kek.pem" \
-		--add-db "$OWNER" "$ca" --secure-boot >/dev/null
+	if [[ -n $vars ]]; then snapshot=off; else vars=$dir/vars.fd; fi
+	if [[ ! -f $vars ]]; then
+		for k in pk kek; do
+			openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=EAC VM test ${k^^}" \
+				-keyout "$dir/$k.key" -out "$dir/$k.pem" 2>/dev/null
+		done
+		virt-fw-vars --input "$OVMF_VARS" --output "$vars" \
+			--set-pk "$OWNER" "$dir/pk.pem" --add-kek "$OWNER" "$dir/kek.pem" \
+			--add-db "$OWNER" "$ca" --secure-boot >/dev/null
+	fi
 	swtpm socket --tpm2 --tpmstate dir="$dir/tpm" \
 		--ctrl type=unixio,path="$dir/swtpm.sock" --log file="$dir/swtpm.log" --daemon
 	for _ in $(seq 50); do [[ -S $dir/swtpm.sock ]] && break; sleep 0.1; done
@@ -214,11 +267,11 @@ boot_vm() {
 		-global driver=cfi.pflash01,property=secure,value=on \
 		-global ICH9-LPC.disable_s3=1 \
 		-drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE" \
-		-drive if=pflash,format=raw,unit=1,file="$dir/vars.fd" \
+		-drive if=pflash,format=raw,unit=1,file="$vars" \
 		-device intel-iommu,intremap=on \
 		-chardev socket,id=chrtpm,path="$dir/swtpm.sock" \
 		-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
-		-drive if=none,id=esp,format=raw,file="$esp",snapshot=on \
+		-drive if=none,id=esp,format=raw,file="$esp",snapshot="$snapshot" \
 		-device virtio-blk-pci,drive=esp,bootindex=0 \
 		-drive if=none,id=root,format=raw,file="$OUT/root.img",snapshot=on \
 		-device virtio-blk-pci,drive=root \
@@ -229,7 +282,7 @@ boot_vm() {
 	pkill -f "swtpm socket --tpm2 --tpmstate dir=$dir/tpm" 2>/dev/null || true
 }
 console() { tr -d '\r' < "$1"; }
-lacks() { ! grep -q -- "$1" <(console "$2"); }  # lacks PATTERN LOG
+lacks() { ! grep -qE -- "$1" <(console "$2"); }  # lacks REGEX LOG
 
 # The status lines between the markers, without carriage returns
 status_lines() { tr -d '\r' < "$1" | sed -n "/^$MARK status begin/,/^$MARK status end/p"; }
@@ -311,6 +364,40 @@ phase_boot() {
 	t_check "the kernel starts" grep -q "Linux version" <(console "$log")
 	t_check "it never reaches the root filesystem" lacks "^$MARK status begin" "$log"
 	t_check "it panics" grep -q "Kernel panic" <(console "$log")
+
+	# Phase 3: the firmware's real boot variables. The first boot (through
+	# the firmware's fallback loader) runs cachyos-eac setup, deletes the
+	# fallback and runs cachyos-eac boot. The second boot can then only come
+	# from the entry setup created, through BootNext; it runs status and
+	# cachyos-eac remove.
+	echo "=== cachyos-eac setup and boot with the firmware's boot variables"
+	local nv=$OUT/nvram num
+	mkdir -p "$nv"
+	cp --sparse=always "$OUT/esp-nvram.img" "$nv/esp.img"
+	boot_vm "$nv/run1" "$OUT/cachyos-eac-ca.crt" "$nv/esp.img" 600 "$nv/vars.fd"
+	log=$nv/run1/serial.log
+	console "$log" | sed -n "/^$MARK setup begin/,/^$MARK restart/p"
+	t_check "setup in the machine succeeds" grep -qx "$MARK setup end rc=0" <(console "$log")
+	t_check "setup creates the firmware entry" grep -qx 'Created firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"' <(console "$log")
+	num=$(console "$log" | sed -n 's/^BootNext set to \([0-9A-F]\{4\}\); rebooting$/\1/p' | head -n1)
+	t_check "boot sets BootNext to the new entry ($num)" test -n "$num"
+	t_check "boot restarts the machine" grep -q "^$MARK restart" <(console "$log")
+	t_check "the machine restarted rather than hanging" test "$BOOT_RC" -ne 124
+
+	boot_vm "$nv/run2" "$OUT/cachyos-eac-ca.crt" "$nv/esp.img" 600 "$nv/vars.fd"
+	log=$nv/run2/serial.log
+	console "$log" | grep -E "^$MARK (firmware|status end|remove|esp)" || true
+	console "$log" | sed -n "/^$MARK remove begin/,/^$MARK esp/p"
+	t_check "the second boot came from the EAC entry (BootCurrent: $num)" \
+		grep -qE "^$MARK firmware .*BootCurrent: $num( |$)" <(console "$log")
+	t_check "BootNext was used up" lacks "^$MARK firmware .*BootNext:" "$log"
+	t_check "the EAC entry is last in BootOrder" grep -qE "^$MARK firmware .*BootOrder: ([0-9A-F]{4},)*$num( |$)" <(console "$log")
+	t_check "status passes in the boot from the firmware entry" grep -qx "$MARK status end rc=0" <(console "$log")
+	t_check "remove in the machine succeeds" grep -qx "$MARK remove end rc=0" <(console "$log")
+	t_check "remove deletes the firmware entry" \
+		lacks "^Boot$num" <(console "$log" | sed -n "/^$MARK remove end/,/^$MARK esp/p")
+	t_check "remove deletes the EAC files from the ESP" \
+		lacks "^$MARK esp .*(cachyos-eac|vmlinuz|initramfs)" "$log"
 	finish
 }
 
