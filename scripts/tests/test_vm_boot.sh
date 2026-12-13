@@ -70,8 +70,50 @@ write_init() {
 	chmod 755 "$1"
 }
 
+# attach IMG: a loop device for IMG; prints its first partition's device
+attach() {
+	local loop part dev
+	loop=$(losetup --find --show --partscan "$1")
+	part=${loop}p1
+	# Without udev, the partition's device node may be missing
+	if [[ ! -b $part ]]; then
+		dev=$(cat "/sys/class/block/${part##*/}/dev")
+		mknod "$part" b "${dev%%:*}" "${dev##*:}"
+	fi
+	echo "$part"
+}
+detach() { losetup -d "${1%p1}"; }
+
+# Changed copies of the ESP for the cases that must fail. variant NAME runs
+# variant_NAME with the mounted copy of OUT/esp.img, saved as OUT/esp-NAME.img.
+variant() {
+	local name=$1 img=$OUT/esp-$1.img part
+	cp --sparse=always "$OUT/esp.img" "$img"
+	part=$(attach "$img")
+	mkdir -p /mnt/esp; mount "$part" /mnt/esp
+	"variant_$name" "$(find /mnt/esp -path '*/linux-cachyos-eac' -type d)"
+	umount /mnt/esp; detach "$part"
+}
+# The kernel signed only by a key the firmware doesn't trust
+variant_foreign_kernel() {
+	sbattach --remove "$1/vmlinuz" >/dev/null
+	sbsign --key "$KEYS/test.key" --cert "$KEYS/test.crt" --output "$1/vmlinuz.new" "$1/vmlinuz" >/dev/null
+	mv "$1/vmlinuz.new" "$1/vmlinuz"
+}
+# A second signature next to CachyOS's: the firmware boots it, EAC wouldn't
+variant_double_signed_kernel() {
+	sbsign --key "$KEYS/test.key" --cert "$KEYS/test.crt" --output "$1/vmlinuz.new" "$1/vmlinuz" >/dev/null
+	mv "$1/vmlinuz.new" "$1/vmlinuz"
+}
+# An EFI program where the initramfs belongs, like the unified kernel image
+# dracut wrote with uefi="yes" before cachyos-eac 0.11 (issue #1)
+variant_efi_initramfs() {
+	cp "$1/vmlinuz" "$1/initramfs"
+}
+
 phase_image() {
-	local out=$1 t=$OVERLAY/scripts/tests/test_install.sh variant img loop part kv staging
+	local out=$1 t=$OVERLAY/scripts/tests/test_install.sh variant img part kv staging
+	OUT=$out
 	mkdir -p "$out"
 
 	# Portage and the packages, as the install test does it
@@ -86,13 +128,7 @@ phase_image() {
 	img=$out/esp.img
 	rm -f "$img"; truncate -s 512M "$img"
 	printf 'label: gpt\ntype=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n' | sfdisk --quiet "$img"
-	loop=$(losetup --find --show --partscan "$img")
-	part=${loop}p1
-	if [[ ! -b $part ]]; then
-		local dev
-		dev=$(cat "/sys/class/block/${part##*/}/dev")
-		mknod "$part" b "${dev%%:*}" "${dev##*:}"
-	fi
+	part=$(attach "$img")
 	mkfs.vfat -F 32 -n ESP "$part" >/dev/null
 	mkdir -p /efi
 	mount "$part" /efi
@@ -117,9 +153,15 @@ phase_image() {
 	find /efi -printf '%y %p %s\n'
 	cat /efi/loader/entries/cachyos-eac.conf
 	umount /efi
-	losetup -d "$loop"
+	detach "$part"
 
 	cp /usr/share/cachyos-eac/cachyos-eac-ca.crt "$out/cachyos-eac-ca.crt"
+
+	KEYS=$(mktemp -d)
+	openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=EAC VM test signing key" \
+		-keyout "$KEYS/test.key" -out "$KEYS/test.crt" 2>/dev/null
+	for v in foreign_kernel double_signed_kernel efi_initramfs; do variant "$v"; done
+	rm -rf "$KEYS"
 
 	# The root filesystem: this container, without the Gentoo repository, the
 	# caches and the mounts (the overlay checkout, OUT, /proc, /sys, /dev)
@@ -146,11 +188,12 @@ OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
 # Owner GUID of the test keys
 OWNER=6b8e7c9a-1f2d-4e3b-9a5c-0d1e2f3a4b5c
 
-# boot_vm DIR CA: Secure Boot variables with a test PK and KEK and only CA in
-# db, a fresh swtpm, then QEMU until the machine powers off (or 10 minutes).
-# The serial console goes to DIR/serial.log.
+# boot_vm DIR CA ESP SECONDS: Secure Boot variables with a test PK and KEK and
+# only CA in db, a fresh swtpm, then QEMU with the ESP image ESP until the
+# machine powers off or SECONDS pass. The serial console goes to
+# DIR/serial.log; BOOT_RC is QEMU's exit status (124 on the time limit).
 boot_vm() {
-	local dir=$1 ca=$2 rc=0
+	local dir=$1 ca=$2 esp=$3 limit=$4 rc=0
 	mkdir -p "$dir/tpm"
 	for k in pk kek; do
 		openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=EAC VM test ${k^^}" \
@@ -163,7 +206,7 @@ boot_vm() {
 		--ctrl type=unixio,path="$dir/swtpm.sock" --log file="$dir/swtpm.log" --daemon
 	for _ in $(seq 50); do [[ -S $dir/swtpm.sock ]] && break; sleep 0.1; done
 
-	timeout 600 qemu-system-x86_64 \
+	timeout "$limit" qemu-system-x86_64 \
 		-enable-kvm -cpu host -smp 2 -m 3072 \
 		-machine q35,smm=on,kernel-irqchip=split \
 		-global driver=cfi.pflash01,property=secure,value=on \
@@ -173,15 +216,18 @@ boot_vm() {
 		-device intel-iommu,intremap=on \
 		-chardev socket,id=chrtpm,path="$dir/swtpm.sock" \
 		-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
-		-drive if=none,id=esp,format=raw,file="$OUT/esp.img",snapshot=on \
+		-drive if=none,id=esp,format=raw,file="$esp",snapshot=on \
 		-device virtio-blk-pci,drive=esp,bootindex=0 \
 		-drive if=none,id=root,format=raw,file="$OUT/root.img",snapshot=on \
 		-device virtio-blk-pci,drive=root \
 		-nic none -display none -monitor none -no-reboot \
 		-serial file:"$dir/serial.log" || rc=$?
 	echo "QEMU exited with $rc"
-	[[ $rc -ne 124 ]] || t_fail "the machine didn't power off within 10 minutes"
+	BOOT_RC=$rc
+	pkill -f "swtpm socket --tpm2 --tpmstate dir=$dir/tpm" 2>/dev/null || true
 }
+console() { tr -d '\r' < "$1"; }
+lacks() { ! grep -q -- "$1" <(console "$2"); }  # lacks PATTERN LOG
 
 # The status lines between the markers, without carriage returns
 status_lines() { tr -d '\r' < "$1" | sed -n "/^$MARK status begin/,/^$MARK status end/p"; }
@@ -196,8 +242,10 @@ phase_boot() {
 	kv=$(cat "$OUT/kernel-version")
 
 	# A passing EAC boot
+	echo "=== A passing EAC boot"
 	dir=$OUT/run-pass
-	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt"
+	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt" "$OUT/esp.img" 600
+	[[ $BOOT_RC -ne 124 ]] || t_fail "the machine didn't power off within 10 minutes"
 	log=$dir/serial.log
 	echo "--- serial console (status part)"
 	status_lines "$log"
@@ -213,6 +261,48 @@ phase_boot() {
 		grep -qxF '[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)' <(status_lines "$log")
 	t_check "status: All checks passed" grep -qxF 'All checks passed' <(status_lines "$log")
 	t_check "status exited 0" grep -qx "$MARK status end rc=0" <(tr -d '\r' < "$log")
+
+	# The cases that must fail. A machine the firmware refuses to boot sits in
+	# the boot menu, so these get two minutes.
+	local other
+	other=$OUT/other-ca.pem
+	openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Not the CachyOS EAC CA" \
+		-keyout "$OUT/other-ca.key" -out "$other" 2>/dev/null
+
+	echo "=== db without the CachyOS EAC CA"
+	dir=$OUT/run-other-db
+	boot_vm "$dir" "$other" "$OUT/esp.img" 120
+	log=$dir/serial.log
+	grep -aiE 'access denied|security violation' "$log" | tr -d '\r' | head -3 || true
+	t_check "without the CachyOS EAC CA in db, the firmware doesn't start the EAC kernel" \
+		lacks "Linux version" "$log"
+
+	echo "=== The kernel signed by a key the firmware doesn't trust"
+	dir=$OUT/run-foreign-kernel
+	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt" "$OUT/esp-foreign_kernel.img" 120
+	log=$dir/serial.log
+	grep -aiE 'access denied|security violation|error' "$log" | tr -d '\r' | head -3 || true
+	t_check "a kernel signed by another key doesn't start" \
+		lacks "Linux version" "$log"
+
+	echo "=== The kernel with a second signature next to CachyOS's"
+	dir=$OUT/run-double-signed
+	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt" "$OUT/esp-double_signed_kernel.img" 600
+	log=$dir/serial.log
+	status_lines "$log" | grep -F -e FAIL -e 'check(s)' || true
+	t_check "the firmware starts a kernel that also carries the CachyOS signature" grep -q "^$MARK status begin" <(console "$log")
+	t_check "status reports the second signature" \
+		grep -qE '^\[FAIL\] .*/vmlinuz: 2 signatures, EAC needs the CachyOS signature only$' <(status_lines "$log")
+	t_check "status exits 1 for it" grep -qx "$MARK status end rc=1" <(console "$log")
+
+	echo "=== An EFI program as the initramfs (issue #1)"
+	dir=$OUT/run-efi-initramfs
+	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt" "$OUT/esp-efi_initramfs.img" 300
+	log=$dir/serial.log
+	grep -aE 'Kernel panic|VFS: Unable|Initramfs unpacking failed|invalid magic' "$log" | tr -d '\r' | head -3 || true
+	t_check "the kernel starts" grep -q "Linux version" <(console "$log")
+	t_check "it never reaches the root filesystem" lacks "^$MARK status begin" "$log"
+	t_check "it panics" grep -q "Kernel panic" <(console "$log")
 	finish
 }
 
