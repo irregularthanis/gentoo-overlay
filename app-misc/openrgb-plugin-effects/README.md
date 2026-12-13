@@ -74,11 +74,14 @@ A [daily workflow](../../.github/workflows/openrgb-plugin-effects-bump.yml) runs
 | A new revision of the same version | The new ebuild, same patch |
 | A new version, and the patch applies with no fuzz after Gentoo's patches | The new ebuild, and the patch written again against the new release |
 | A new version, and the patch doesn't apply | **Draft**, with the patch's output: the patch needs porting. The run fails, so GitHub emails the owner |
+| A new version, and one of Gentoo's patches doesn't apply to it | **Draft**: Gentoo's ebuild needs a look before this patch can be tried. The run fails too |
 | A new version that already has the change (the patch applies in reverse) | **Draft** removing the package. The run fails too |
 
 For a new version, the patch is tried the way Portage builds it: Gentoo's patches first, with the fuzz `eapply` allows, then this one with no fuzz.
 
 Each pull request also updates the version in the [package table](../../README.md#packages), the "Current version" line above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild and `files/` against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/openrgb-plugin-effects-ci.yml) on the pull request, which builds it. Nothing is merged automatically.
+
+To run it by hand: `scripts/openrgb_plugin_effects_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis app-misc/openrgb-plugin-effects`.
 
 Between Gentoo stabilizing a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's version, mask Gentoo's:
 
