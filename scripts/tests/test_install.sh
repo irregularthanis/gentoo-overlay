@@ -374,6 +374,12 @@ check_entry() { # check_entry KV: the loader entry and ESP files for KV
 	done
 	t_check "kernel on the ESP is identical to /lib/modules/$kv/vmlinuz" cmp -s "/lib/modules/$kv/vmlinuz" "$dir/vmlinuz"
 	t_check "initramfs on the ESP is not empty" test -s "$dir/initramfs"
+	# A unified kernel image (an EFI program, starting with "MZ") in its place
+	# made the EAC kernel panic (issue #1)
+	t_check "initramfs on the ESP is not an EFI program (unified kernel image)" \
+		test "$(head -c2 "$dir/initramfs")" != MZ
+	t_check "initramfs on the ESP has the modules of $kv" \
+		bash -c "lsinitrd '$dir/initramfs' 2>/dev/null | grep -q '/modules/$kv/'"
 	t_check "systemd-boot on the ESP is identical to the signed one" cmp -s /usr/lib/cachyos-eac/systemd-bootx64.efi.signed "$SDBOOT_ESP"
 	t_check "entry-version prints $kv" test "$(cachyos-eac entry-version)" = "$kv"
 }
@@ -451,6 +457,18 @@ phase_esp_commands() {
 	# sync without a version uses the newest installed kernel
 	echo x >> "$(esp_dir)/vmlinuz"
 	cachyos-eac sync
+	check_entry "$KV"
+
+	# uefi="yes" in dracut's settings (issue #1): sync still writes a plain
+	# initramfs. The drop-in and, if this created it, its folder are removed
+	# again, so nothing is left for the leftover check.
+	local confd=/etc/dracut.conf.d made_confd=0
+	[[ -d $confd ]] || { mkdir -p "$confd"; made_confd=1; }
+	echo 'uefi="yes"' > "$confd/99-eac-install-test-uefi.conf"
+	rc=0; cachyos-eac sync || rc=$?
+	rm -f "$confd/99-eac-install-test-uefi.conf"
+	[[ $made_confd -eq 0 ]] || rmdir "$confd"
+	t_check "sync with uefi=\"yes\" in dracut.conf.d succeeds" test "$rc" -eq 0
 	check_entry "$KV"
 
 	# sync refuses a kernel that isn't installed and changes nothing
