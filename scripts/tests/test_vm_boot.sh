@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+# Boot test for the EAC entry in a virtual machine: CachyOS's signed
+# systemd-boot and kernel, the dracut initramfs and the EAC options, under
+# Secure Boot with only the CachyOS EAC CA in db, a TPM 2.0 and an IOMMU.
+# Inside the machine, "cachyos-eac status" checks the boot.
+#
+#   test_vm_boot.sh image OUT     in a throwaway Gentoo container (privileged,
+#                                 for the loop device): installs the packages
+#                                 with test_install.sh, then writes to OUT an
+#                                 ESP image set up by "cachyos-eac setup", a
+#                                 root filesystem image of the container, the
+#                                 CachyOS EAC CA and the kernel version
+#   test_vm_boot.sh boot OUT      on the host: boots those images with QEMU
+#                                 (KVM), OVMF and swtpm, and checks the
+#                                 serial console
+#
+# Needs for boot: qemu-system-x86_64 with KVM, OVMF's 4M Secure Boot build,
+# swtpm, openssl and virt-fw-vars (virt-firmware).
+set -euo pipefail
+
+OVERLAY=${OVERLAY:-$(cd "$(dirname "$0")/../.." && pwd)}
+ROOT_LABEL=eacroot
+# What the machine's PID 1 prints around the status output
+MARK=EAC-VM
+
+failures=0
+t_pass() { echo "  ok: $*"; }
+t_fail() { echo "::error::$*"; echo "  FAIL: $*"; failures=$((failures + 1)); }
+t_check() {
+	local what=$1; shift
+	if "$@"; then t_pass "$what"; else t_fail "$what"; fi
+}
+finish() {
+	if [[ $failures -gt 0 ]]; then echo "$failures check(s) failed"; exit 1; fi
+	echo "All checks passed"
+}
+
+# --- image (Gentoo container) ------------------------------------------------
+
+# PID 1 of the test machine, started by dracut's switch_root (init=). The root
+# filesystem is mounted read-only.
+write_init() {
+	cat > "$1" <<-EOF
+	#!/bin/bash
+	# PID 1 in the EAC boot test: checks this boot with "cachyos-eac status",
+	# prints the result on the serial console and powers the machine off.
+	export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+	mnt() { mountpoint -q "\$3" || mount -t "\$1" "\$2" "\$3"; }
+	mnt proc proc /proc
+	mnt sysfs sysfs /sys
+	mnt devtmpfs devtmpfs /dev
+	mnt tmpfs tmpfs /run
+	mnt tmpfs tmpfs /tmp
+	mnt securityfs securityfs /sys/kernel/security
+	mnt efivarfs efivarfs /sys/firmware/efi/efivars
+	# There is no udev here: load what status needs by hand
+	modprobe -a vfat nls_cp437 nls_iso8859_1 tpm_tis tpm_crb 2>/dev/null
+	for _ in \$(seq 50); do [[ -e /sys/class/tpm/tpm0 ]] && break; sleep 0.1; done
+	mount -t vfat -o ro "\$(blkid -L ESP)" /efi
+	echo "$MARK kernel \$(uname -r)"
+	echo "$MARK cmdline \$(cat /proc/cmdline)"
+	echo "$MARK status begin"
+	cachyos-eac status
+	echo "$MARK status end rc=\$?"
+	sync
+	echo o > /proc/sysrq-trigger
+	sleep 5
+	poweroff -f
+	EOF
+	chmod 755 "$1"
+}
+
+phase_image() {
+	local out=$1 t=$OVERLAY/scripts/tests/test_install.sh variant img loop part kv staging
+	mkdir -p "$out"
+
+	# Portage and the packages, as the install test does it
+	GITHUB_OUTPUT=/tmp/setup.out bash "$t" setup
+	if grep -qx 'x86_64_v3=true' /tmp/setup.out; then variant=x86-64-v3
+	elif grep -qx 'generic=true' /tmp/setup.out; then variant=generic
+	else echo "::error::Neither kernel build is on CachyOS's mirror"; exit 1; fi
+	echo "Kernel build: $variant"
+	bash "$t" install "$variant"
+
+	# The ESP: a GPT disk image with one FAT32 partition, mounted at /efi
+	img=$out/esp.img
+	rm -f "$img"; truncate -s 512M "$img"
+	printf 'label: gpt\ntype=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n' | sfdisk --quiet "$img"
+	loop=$(losetup --find --show --partscan "$img")
+	part=${loop}p1
+	if [[ ! -b $part ]]; then
+		local dev
+		dev=$(cat "/sys/class/block/${part##*/}/dev")
+		mknod "$part" b "${dev%%:*}" "${dev##*:}"
+	fi
+	mkfs.vfat -F 32 -n ESP "$part" >/dev/null
+	mkdir -p /efi
+	mount "$part" /efi
+
+	# The machine's command line: its root filesystem, the serial console,
+	# and the check as PID 1. A generic initramfs, for the machine's drivers.
+	cat > /etc/cachyos-eac.conf <<-EOF
+	ESP=/efi
+	CMDLINE="root=LABEL=$ROOT_LABEL rootfstype=ext4 ro console=ttyS0,115200 panic=-1 init=/usr/local/sbin/eac-vm-check"
+	DRACUT_ARGS=(--no-hostonly)
+	EOF
+	# The stand-in efibootmgr from test_install.sh setup keeps entries in a file
+	printf 'BootOrder: \n' > /var/tmp/eac-install-test/efivars
+	cachyos-eac setup
+	# The test firmware has no boot entries; it starts the removable-media path
+	mkdir -p /efi/EFI/BOOT
+	cp /efi/EFI/cachyos-eac/systemd-bootx64.efi /efi/EFI/BOOT/BOOTX64.EFI
+	kv=$(cachyos-eac entry-version)
+	echo "$kv" > "$out/kernel-version"
+	find /efi -printf '%y %p %s\n'
+	cat /efi/loader/entries/cachyos-eac.conf
+	umount /efi
+	losetup -d "$loop"
+
+	cp /usr/share/cachyos-eac/cachyos-eac-ca.crt "$out/cachyos-eac-ca.crt"
+
+	# The root filesystem: this container, without the Gentoo repository, the
+	# caches and the mounts (the overlay checkout, OUT, /proc, /sys, /dev)
+	write_init /usr/local/sbin/eac-vm-check
+	staging=/var/tmp/vm-root
+	rm -rf "$staging"; mkdir -p "$staging"
+	tar -C / --one-file-system --numeric-owner \
+		--exclude=./var/db/repos --exclude=./var/cache --exclude=./usr/src \
+		--exclude=./var/tmp --exclude=./tmp \
+		-cf - . | tar -C "$staging" --numeric-owner -xf -
+	mkdir -p "$staging"/{proc,sys,dev,run,tmp,efi,var/tmp}
+	chmod 1777 "$staging/tmp" "$staging/var/tmp"
+	du -sh "$staging"
+	rm -f "$out/root.img"
+	mke2fs -q -t ext4 -L "$ROOT_LABEL" -d "$staging" "$out/root.img" 8G
+	rm -rf "$staging"
+	ls -ls "$out"
+}
+
+# --- boot (host) -------------------------------------------------------------
+
+OVMF_CODE=${OVMF_CODE:-/usr/share/OVMF/OVMF_CODE_4M.secboot.fd}
+OVMF_VARS=${OVMF_VARS:-/usr/share/OVMF/OVMF_VARS_4M.fd}
+# Owner GUID of the test keys
+OWNER=6b8e7c9a-1f2d-4e3b-9a5c-0d1e2f3a4b5c
+
+# boot_vm DIR CA: Secure Boot variables with a test PK and KEK and only CA in
+# db, a fresh swtpm, then QEMU until the machine powers off (or 10 minutes).
+# The serial console goes to DIR/serial.log.
+boot_vm() {
+	local dir=$1 ca=$2 rc=0
+	mkdir -p "$dir/tpm"
+	for k in pk kek; do
+		openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=EAC VM test ${k^^}" \
+			-keyout "$dir/$k.key" -out "$dir/$k.pem" 2>/dev/null
+	done
+	virt-fw-vars --input "$OVMF_VARS" --output "$dir/vars.fd" \
+		--set-pk "$OWNER" "$dir/pk.pem" --add-kek "$OWNER" "$dir/kek.pem" \
+		--add-db "$OWNER" "$ca" --secure-boot >/dev/null
+	swtpm socket --tpm2 --tpmstate dir="$dir/tpm" \
+		--ctrl type=unixio,path="$dir/swtpm.sock" --log file="$dir/swtpm.log" --daemon
+	for _ in $(seq 50); do [[ -S $dir/swtpm.sock ]] && break; sleep 0.1; done
+
+	timeout 600 qemu-system-x86_64 \
+		-enable-kvm -cpu host -smp 2 -m 3072 \
+		-machine q35,smm=on,kernel-irqchip=split \
+		-global driver=cfi.pflash01,property=secure,value=on \
+		-global ICH9-LPC.disable_s3=1 \
+		-drive if=pflash,format=raw,unit=0,readonly=on,file="$OVMF_CODE" \
+		-drive if=pflash,format=raw,unit=1,file="$dir/vars.fd" \
+		-device intel-iommu,intremap=on \
+		-chardev socket,id=chrtpm,path="$dir/swtpm.sock" \
+		-tpmdev emulator,id=tpm0,chardev=chrtpm -device tpm-tis,tpmdev=tpm0 \
+		-drive if=none,id=esp,format=raw,file="$OUT/esp.img",snapshot=on \
+		-device virtio-blk-pci,drive=esp,bootindex=0 \
+		-drive if=none,id=root,format=raw,file="$OUT/root.img",snapshot=on \
+		-device virtio-blk-pci,drive=root \
+		-nic none -display none -monitor none -no-reboot \
+		-serial file:"$dir/serial.log" || rc=$?
+	echo "QEMU exited with $rc"
+	[[ $rc -ne 124 ]] || t_fail "the machine didn't power off within 10 minutes"
+}
+
+# The status lines between the markers, without carriage returns
+status_lines() { tr -d '\r' < "$1" | sed -n "/^$MARK status begin/,/^$MARK status end/p"; }
+
+phase_boot() {
+	OUT=$1
+	local kv dir log
+	[[ -w /dev/kvm ]] || { echo "::error::/dev/kvm is not usable"; exit 1; }
+	for f in "$OVMF_CODE" "$OVMF_VARS"; do
+		[[ -f $f ]] || { echo "::error::$f missing"; ls /usr/share/OVMF/ || true; exit 1; }
+	done
+	kv=$(cat "$OUT/kernel-version")
+
+	# A passing EAC boot
+	dir=$OUT/run-pass
+	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt"
+	log=$dir/serial.log
+	echo "--- serial console (status part)"
+	status_lines "$log"
+	echo "---"
+	t_check "the machine reached its root filesystem and ran the check" grep -q "^$MARK status begin" <(tr -d '\r' < "$log")
+	t_check "it runs the EAC kernel $kv" grep -qx "$MARK kernel $kv" <(tr -d '\r' < "$log")
+	t_check "status: Secure Boot is enabled" grep -qxF '[ OK ] Secure Boot is enabled' <(status_lines "$log")
+	t_check "status: the CachyOS EAC CA is enrolled in db" grep -qxF '[ OK ] CachyOS EAC CA is enrolled in db' <(status_lines "$log")
+	t_check "status: lockdown is integrity" grep -qxF '[ OK ] Lockdown: integrity' <(status_lines "$log")
+	t_check "status: module signatures are enforced" grep -qxF '[ OK ] Module signatures enforced' <(status_lines "$log")
+	t_check "status: the IOMMU translates" grep -qxF '[ OK ] IOMMU translating' <(status_lines "$log")
+	t_check "status: PCR 7 shows the CachyOS EAC CA verifying this boot" \
+		grep -qxF '[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)' <(status_lines "$log")
+	t_check "status: All checks passed" grep -qxF 'All checks passed' <(status_lines "$log")
+	t_check "status exited 0" grep -qx "$MARK status end rc=0" <(tr -d '\r' < "$log")
+	finish
+}
+
+case ${1:-} in
+	image) phase_image "${2:?OUT}" ;;
+	boot) phase_boot "${2:?OUT}" ;;
+	*) echo "usage: $0 image OUT | boot OUT" >&2; exit 2 ;;
+esac
