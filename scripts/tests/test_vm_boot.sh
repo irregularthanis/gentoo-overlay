@@ -135,11 +135,13 @@ phase_image() {
 	# cachyos-eac takes a vfat filesystem with an EFI folder for the ESP
 	mkdir -p /efi/EFI
 
-	# The machine's command line: its root filesystem, the serial console,
-	# and the check as PID 1. A generic initramfs, for the machine's drivers.
+	# The machine's command line: its root filesystem, the serial console with
+	# every kernel message (the CachyOS kernel's default level hides "Linux
+	# version", which the cases that must fail look for), and the check as
+	# PID 1. A generic initramfs, for the machine's drivers.
 	cat > /etc/cachyos-eac.conf <<-EOF
 	ESP=/efi
-	CMDLINE="root=LABEL=$ROOT_LABEL rootfstype=ext4 ro console=ttyS0,115200 panic=-1 init=/usr/local/sbin/eac-vm-check"
+	CMDLINE="root=LABEL=$ROOT_LABEL rootfstype=ext4 ro console=ttyS0,115200 ignore_loglevel panic=-1 init=/usr/local/sbin/eac-vm-check"
 	DRACUT_ARGS=(--no-hostonly)
 	EOF
 	# The stand-in efibootmgr from test_install.sh setup keeps entries in a file
@@ -262,8 +264,10 @@ phase_boot() {
 	t_check "status: All checks passed" grep -qxF 'All checks passed' <(status_lines "$log")
 	t_check "status exited 0" grep -qx "$MARK status end rc=0" <(tr -d '\r' < "$log")
 
+	t_check "the console shows the kernel's messages (Linux version)" grep -q "Linux version" <(console "$log")
+
 	# The cases that must fail. A machine the firmware refuses to boot sits in
-	# the boot menu, so these get two minutes.
+	# the boot menu, so these get a minute.
 	local other
 	other=$OUT/other-ca.pem
 	openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Not the CachyOS EAC CA" \
@@ -271,17 +275,21 @@ phase_boot() {
 
 	echo "=== db without the CachyOS EAC CA"
 	dir=$OUT/run-other-db
-	boot_vm "$dir" "$other" "$OUT/esp.img" 120
+	boot_vm "$dir" "$other" "$OUT/esp.img" 60
 	log=$dir/serial.log
 	grep -aiE 'access denied|security violation' "$log" | tr -d '\r' | head -3 || true
+	t_check "the firmware refuses systemd-boot (Access Denied)" \
+		grep -qE '^BdsDxe: failed to (load|start) Boot[0-9A-F]{4} .*: Access Denied$' <(console "$log")
 	t_check "without the CachyOS EAC CA in db, the firmware doesn't start the EAC kernel" \
 		lacks "Linux version" "$log"
 
 	echo "=== The kernel signed by a key the firmware doesn't trust"
 	dir=$OUT/run-foreign-kernel
-	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt" "$OUT/esp-foreign_kernel.img" 120
+	boot_vm "$dir" "$OUT/cachyos-eac-ca.crt" "$OUT/esp-foreign_kernel.img" 60
 	log=$dir/serial.log
 	grep -aiE 'access denied|security violation|error' "$log" | tr -d '\r' | head -3 || true
+	t_check "systemd-boot starts, and the firmware refuses the kernel (Access denied)" \
+		grep -qE 'Error loading EFI binary .*\\vmlinuz: Access denied$' <(console "$log")
 	t_check "a kernel signed by another key doesn't start" \
 		lacks "Linux version" "$log"
 
