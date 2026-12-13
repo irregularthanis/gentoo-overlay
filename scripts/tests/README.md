@@ -39,7 +39,7 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | `test_bump.py` | ✅ | ✅ |
 | `test_cachyos_eac.sh` | ✅ | |
 | `test_install.sh` (install, check, remove, depclean, check for leftovers) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
-| `test_vm_boot.sh` (the EAC entry booted in a VM under Secure Boot) | ✅ pull requests and manual runs | |
+| `test_vm_boot.sh` (the EAC entry booted in a VM under Secure Boot; `USE=systemd` build, no init system) | ✅ pull requests and manual runs | |
 | shellcheck (tool, scripts, tests) | ✅ | |
 | pkgcheck (dependency checks relaxed for the NVIDIA package, see below) | ✅ | ✅ |
 | `verify_signatures.sh` on the downloaded packages | | ✅ |
@@ -222,29 +222,46 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
 
 ## test_vm_boot.sh
 
-Boots the EAC entry in a virtual machine the way firmware does on real hardware, and checks it with `cachyos-eac status` inside the machine. Nothing else in the tests boots it.
+Boots the EAC entry in a virtual machine the way firmware does on real hardware, and checks it with `cachyos-eac status` inside the machine. Nothing else in the tests boots it. It covers the boot chain: the firmware's Secure Boot check, CachyOS's signed systemd-boot and kernel, the dracut initramfs and the EAC kernel options. It also covers `cachyos-eac` itself, running against real firmware boot variables, a real TPM event log and a real IOMMU.
 
-**The disks** are built in Gentoo's stage3 image (privileged, for the loop device). The packages are installed as in [test_install.sh](#test_installsh), with the x86-64-v3 kernel build if CachyOS's mirror has it. `cachyos-eac setup` writes the EAC entry to a 512 MiB ESP image, with a generic initramfs (`--no-hostonly`). The container becomes the root filesystem image, without the Gentoo repository, the caches, and the install test's stand-ins for `efibootmgr`, `systemctl` and `reboot`. Its PID 1 (`init=`) is a script that runs `status`, prints the result on the serial console and powers off.
+**A systemd build, without an init system.** The packages are installed with their default USE flags, so `cachyos-eac` is the `USE=systemd` build: `boot` restarts with `systemctl reboot`. The machine doesn't run systemd or OpenRC. Its PID 1 is the test script below, and a stand-in for `systemctl` (and `reboot`) restarts the machine through sysrq. So nothing that needs a running init system is tested here, including EAC's host service and its systemd socket. Systems without systemd (`USE=-systemd`, OpenRC; see [#23](https://github.com/irregularthanis/gentoo-overlay/issues/23)) get their own test later.
 
-**The machine** is QEMU with KVM on the runner:
+**The disks** are built in Gentoo's stage3 image (privileged, for the loop device):
+
+1. The packages are installed as in [test_install.sh](#test_installsh), with the x86-64-v3 kernel build if CachyOS's mirror has it, else the generic one.
+2. `cachyos-eac setup` writes the EAC entry to a 512 MiB GPT disk image with one FAT32 partition (the ESP). It uses a generic initramfs (`--no-hostonly`, for the machine's drivers), and the kernel command line is `/etc/cachyos-eac.conf`'s `CMDLINE`: the root filesystem, the serial console with every kernel message (`ignore_loglevel`), `panic=-1` and the test script as `init=`. The install test's stand-in `efibootmgr` takes the firmware entry, so this image has no firmware entry. The firmware starts systemd-boot from the removable-media path, a copy at `EFI/BOOT/BOOTX64.EFI`.
+3. Changed copies of that ESP make the cases that must fail (see the table).
+4. The container becomes the ext4 root filesystem image, without the Gentoo repository, the caches, and the install test's stand-ins for `efibootmgr`, `systemctl` and `reboot`. The real `efibootmgr` is used in the machine.
+
+**PID 1** (`/usr/local/sbin/eac-vm-check`, written by the script) mounts what `status` reads (`/proc`, `/sys`, securityfs, efivarfs), loads the TPM and FAT drivers by hand (there is no udev), mounts the ESP read-only at `/efi` and prints the kernel version and command line. Then it runs `cachyos-eac status` between `EAC-VM status begin` and `EAC-VM status end rc=N` lines on the serial console, and powers off. Two marker files on the ESP add steps:
+
+- `eac-vm-setup`: before the status check, `setup` with the real `efibootmgr`, then deleting `EFI/BOOT/BOOTX64.EFI` (so the next boot can only come from the firmware entries), then `boot`.
+- `eac-vm-remove`: after the status check, `remove`, then the firmware entries and the files left on the ESP.
+
+**The machine** is QEMU with KVM on the runner (q35, 2 CPUs, 3 GiB, no network):
 
 - OVMF's Secure Boot build, with test PK and KEK keys and only the CachyOS EAC CA in `db`, made with `virt-fw-vars` (no Microsoft keys);
 - swtpm as a TPM 2.0, so the firmware writes a real PCR 7 event log;
 - QEMU's Intel IOMMU (`intel-iommu`);
-- the kernel command line from the entry, plus the serial console, `ignore_loglevel` and `panic=-1`.
+- the ESP and the root filesystem as virtio disks, with the root filesystem never written (`snapshot=on`);
+- the serial console written to `run-*/serial.log`, which the checks read.
 
-| Boot | Expected |
-|---|---|
-| The EAC entry | The firmware starts systemd-boot, which starts the EAC kernel; the machine reaches its root filesystem, and `status` passes every check (Secure Boot, the CA in `db`, the signatures, the command line, lockdown, module signatures, kexec, BTF, IOMMU translating, PCR 7) and exits 0 |
-| `db` without the CachyOS EAC CA | The firmware refuses systemd-boot (`Access Denied`); no kernel starts |
-| The kernel signed only by another key | systemd-boot starts; the firmware refuses the kernel (`Access denied`) |
-| The kernel with a second signature next to CachyOS's | The firmware starts it; `status` fails it (`2 signatures, EAC needs the CachyOS signature only`) and exits 1 |
-| An EFI program as the initramfs, like the unified kernel image of [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1) | The kernel starts, can't unpack the initramfs and panics without a root filesystem |
-| `setup` and `boot` with the firmware's boot variables (two boots) | The first boot, through the firmware's fallback loader, runs `cachyos-eac setup` with the real `efibootmgr` (the new entry goes last in `BootOrder`), deletes the fallback and runs `cachyos-eac boot`. The second boot comes from the new entry through `BootNext` (`BootCurrent` is that entry, `BootNext` is used up, the entry is still in `BootOrder`; OVMF reorders it at boot). `status` passes there, and `cachyos-eac remove` deletes the firmware entry and the EAC files from the ESP |
+Each boot has a time limit. A machine the firmware refuses waits in its boot menu until the limit (QEMU exits with 124); a machine that boots powers itself off.
 
-The serial console logs are kept as the run's `vm-boot-serial` artifact. Epic's own check of the boot can't be tested this way: it needs Epic's servers and a running game.
+| Boot | ESP and firmware | Limit | Expected |
+|---|---|---|---|
+| The EAC entry | As `setup` wrote it | 10 min | The firmware starts systemd-boot, which starts the EAC kernel; the machine reaches its root filesystem, and `status` passes every check (Secure Boot, the CA in `db`, the signatures, the command line, lockdown, module signatures, kexec, BTF, IOMMU translating, PCR 7) and exits 0 |
+| `db` without the CachyOS EAC CA | `db` holds a throwaway CA instead | 1 min | The firmware refuses systemd-boot (`Access Denied`); no kernel starts |
+| The kernel signed only by another key | CachyOS's signature removed (`sbattach --remove`), signed by a test key (`sbsign`) | 1 min | systemd-boot starts; the firmware refuses the kernel (`Access denied`) |
+| The kernel with a second signature next to CachyOS's | Signed again by the test key | 10 min | The firmware starts it; `status` fails it (`2 signatures, EAC needs the CachyOS signature only`) and exits 1 |
+| An EFI program as the initramfs, like the unified kernel image of [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1) | The kernel copied over the initramfs | 5 min | The kernel starts, can't unpack the initramfs and panics without a root filesystem |
+| `setup`, `boot` and `remove` with the firmware's boot variables (two boots) | Both markers; the ESP and OVMF's variables are kept from the first boot to the second | 10 min each | First boot: `setup` creates the firmware entry `Easy Anti-Cheat (CachyOS kernel)` and puts it last in `BootOrder`, and `boot` sets `BootNext` to it and restarts through `systemctl reboot`. Second boot: `BootCurrent` is the new entry and `BootNext` is used up. The entry is still in `BootOrder` (OVMF reorders it at boot, so "last" is checked after `setup`). `status` passes, and `remove` deletes the firmware entry and the EAC files from the ESP |
 
-To run it locally (Docker, QEMU with KVM, OVMF, swtpm and `virt-fw-vars`; the image needs about 3 GB):
+The serial console logs are kept as the run's `vm-boot-serial` artifact.
+
+Not covered: Epic's own check of the boot (it needs Epic's servers and a running game), EAC's host service (see above), and real hardware's firmware, which can differ from OVMF (Microsoft keys in `db`, its own `BootOrder` handling).
+
+To run it locally (Docker, QEMU with KVM, OVMF, swtpm, openssl and `virt-fw-vars` from `pipx install virt-firmware`; the images need about 3 GB):
 
 ```sh
 mkdir -p /tmp/vm

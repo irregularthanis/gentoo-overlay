@@ -190,7 +190,7 @@ jobs:
         run: bash "$T" check-removed
 
   vm-boot:
-    name: Boot test (VM)
+    name: Boot test (VM, USE=systemd)
     # About 15 minutes, so only for pull requests and manual runs
     if: github.event_name != 'push'
     runs-on: ubuntu-24.04

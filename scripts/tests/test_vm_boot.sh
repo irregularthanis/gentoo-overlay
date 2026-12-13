@@ -4,6 +4,12 @@
 # Secure Boot with only the CachyOS EAC CA in db, a TPM 2.0 and an IOMMU.
 # Inside the machine, "cachyos-eac status" checks the boot.
 #
+# The packages have their default USE flags, so cachyos-eac is the
+# USE=systemd build ("boot" runs "systemctl reboot"). No init system runs in
+# the machine: PID 1 is a test script, and stand-ins for systemctl and reboot
+# restart it. Systems without systemd (USE=-systemd, OpenRC) need their own
+# test.
+#
 #   test_vm_boot.sh image OUT     in a throwaway Gentoo container (privileged,
 #                                 for the loop device): installs the packages
 #                                 with test_install.sh, then writes to OUT an
