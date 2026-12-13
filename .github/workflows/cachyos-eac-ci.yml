@@ -23,6 +23,7 @@ on:
       - "scripts/tests/test_install.sh"
       - "scripts/tests/verify_signatures.sh"
       - "scripts/tests/fake-efibootmgr"
+      - "scripts/tests/test_vm_boot.sh"
       - ".github/workflows/cachyos-eac-*.yml"
   pull_request:
     paths:
@@ -42,6 +43,7 @@ on:
       - "scripts/tests/test_install.sh"
       - "scripts/tests/verify_signatures.sh"
       - "scripts/tests/fake-efibootmgr"
+      - "scripts/tests/test_vm_boot.sh"
       - ".github/workflows/cachyos-eac-*.yml"
   workflow_dispatch:
 
@@ -64,7 +66,7 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p test_bump.py -v
 
       - name: shellcheck
-        run: shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/verify_signatures.sh
+        run: shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac scripts/ci-manifest.sh scripts/tests/test_cachyos_eac.sh scripts/tests/test_install.sh scripts/tests/test_vm_boot.sh scripts/tests/verify_signatures.sh
 
       - name: cachyos-eac tests
         run: scripts/tests/test_cachyos_eac.sh
@@ -186,3 +188,55 @@ jobs:
       - name: "[ESP] Check for leftovers"
         if: "!cancelled() && steps.esp.outcome == 'success'"
         run: bash "$T" check-removed
+
+  vm-boot:
+    name: Boot test (VM, USE=systemd)
+    # About 15 minutes, so only for pull requests and manual runs
+    if: github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: KVM for the runner's user
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Install QEMU, OVMF, swtpm and virt-firmware
+        run: |
+          # The runner image's Microsoft repository isn't needed here, and
+          # when it fails (403, unsigned), apt-get update fails with it
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 ovmf swtpm swtpm-tools
+          pipx install virt-firmware==26.12
+          ls /usr/share/OVMF/
+
+      # Installs the packages in Gentoo's stage3 image (as the install test
+      # does), sets up the EAC entry on an ESP image with cachyos-eac setup,
+      # and turns the container into the test machine's root filesystem
+      - name: Build the test machine's disks (Gentoo container)
+        run: |
+          mkdir -p "$RUNNER_TEMP/vm"
+          docker run --rm --privileged \
+            -v "$PWD:/overlay:ro" -v "$RUNNER_TEMP/vm:/out" \
+            docker.io/gentoo/stage3:latest \
+            bash -c 'emerge-webrsync --quiet && OVERLAY=/overlay bash /overlay/scripts/tests/test_vm_boot.sh image /out'
+
+      - name: Boot the EAC entry and check it with cachyos-eac status
+        run: bash scripts/tests/test_vm_boot.sh boot "$RUNNER_TEMP/vm"
+
+      - name: Keep the serial console log
+        if: "!cancelled()"
+        uses: actions/upload-artifact@v7
+        with:
+          name: vm-boot-serial
+          path: |
+            ${{ runner.temp }}/vm/run-*/serial.log
+            ${{ runner.temp }}/vm/nvram/run*/serial.log
+          if-no-files-found: ignore
