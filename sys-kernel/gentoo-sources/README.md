@@ -111,6 +111,7 @@ A [daily workflow](../../.github/workflows/gentoo-sources-bump.yml) runs [`scrip
 | A newer version in a series the overlay carries, whether or not the older one is still there | The new version added, with the series' patch written again against it |
 | A newer version that starts a new series (7.4.1 when the overlay's newest is 7.3.x) | The new version added, with the newest patch written again against it |
 | A version to add, and the patch doesn't apply | **Draft**, with the patch's output: the patch needs porting. The run fails, so GitHub emails the owner |
+| A version to add, and Portage can't prepare Gentoo's ebuild | **Draft**: the patch couldn't be tried. The run fails too |
 | A version to add that already has the fix (the patch applies in reverse) | Not added; the "Gentoo versions with the fix" line records it, and later versions of that series are skipped without being downloaded. Gentoo's own version is the higher one, so you get it |
 | Removed the last version the overlay carries | **Draft** removing the package. The run fails too |
 | Has only older versions of a series than the one the overlay carries | Nothing retired; the run fails, to be checked by hand |
@@ -118,6 +119,8 @@ A [daily workflow](../../.github/workflows/gentoo-sources-bump.yml) runs [`scrip
 A version is added only if it is newer than what the overlay carries in its series, or starts a newer series: the overlay never adds older kernels. For a version to add, Portage prepares Gentoo's own ebuild (`ebuild … prepare`: the kernel tarball plus Gentoo's genpatches, exactly as it installs them), and the patch is tried on that tree with no fuzz.
 
 Each pull request also updates the versions in the [package table](../../README.md#packages), the "Current versions" and "Gentoo versions with the fix" lines above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/gentoo-sources-ci.yml) on the pull request. Nothing is merged automatically.
+
+To run it by hand: `scripts/gentoo_sources_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), as root on Gentoo, since a new version needs `ebuild … prepare`, then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis sys-kernel/gentoo-sources`.
 
 Between Gentoo adding a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's versions, mask Gentoo's:
 

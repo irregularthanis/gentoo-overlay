@@ -101,6 +101,8 @@ A [daily workflow](../../.github/workflows/xfce4-settings-bump.yml) runs [`scrip
 
 Each pull request also updates the version in the [package table](../../README.md#packages), the "Current version" line above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/xfce4-settings-ci.yml) on the pull request, which builds it. Nothing is merged automatically.
 
+To run it by hand: `scripts/xfce4_settings_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis xfce-base/xfce4-settings`.
+
 Between Gentoo stabilizing a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's version, mask Gentoo's:
 
 ```sh

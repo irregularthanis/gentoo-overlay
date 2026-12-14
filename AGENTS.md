@@ -82,7 +82,7 @@ Ask the owner, with a recommendation, before you start:
   - ``Current version: **<pvr>**, from Gentoo's `<gentoo ebuild name>`.`` For a package keeping several versions (gentoo-sources): ``Current versions: **<pvr>** (from Gentoo's `<name>`), …`` and `Gentoo versions with the fix: none yet.`
   - A `## Changes` list whose first entry is `- **<pvr>:** …`.
 
-  Model it on an existing package README. Cover the bug, what the patch changes, where it is upstream (links to the commit or merge request, issue and review, and its status with a date), installing (including removing an `/etc/portage/patches` copy), how it takes precedence over Gentoo's package, following Gentoo, tests, and changes. Check the slot: most packages have one slot, so the overlay's version replaces Gentoo's, but gentoo-sources has `SLOT="${PVR}"`, so the two sit side by side.
+  Model it on an existing package README. Cover the bug, what the patch changes, where it is upstream (links to the commit or merge request, issue and review, and its status with a date), installing (including removing an `/etc/portage/patches` copy), how it takes precedence over Gentoo's package, following Gentoo (with the command to run the bump by hand), tests, and changes. Check the slot: most packages have one slot, so the overlay's version replaces Gentoo's, but gentoo-sources has `SLOT="${PVR}"`, so the two sit side by side.
 
 ### 3. The bump script
 
@@ -166,7 +166,7 @@ Pass `--repositories-configuration` explicitly. On a machine that has the overla
 
 All of these are in the same pull request:
 
-- [README.md](README.md): a row in the package table (the bump script edits its version) and a `### <package>` subsection under Maintenance: following Gentoo, when something is wrong, by hand, tests.
+- [README.md](README.md): a row in the package table (the bump script edits its version) and a row in the Maintenance table, linking the package README's Following Gentoo and Tests sections. The details go in the package README, not here.
 - [scripts/tests/README.md](scripts/tests/README.md):
   - ToC entries.
   - Intro bullet.
@@ -197,7 +197,7 @@ When a release that Gentoo ships already has the fix, the bump script finds the 
 
 - `.github/workflows/<package>-ci.yml` and `<package>-bump.yml`
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`
-- The package's Maintenance subsection in [README.md](README.md), and its sections, table, commands and pkgcheck exception in [scripts/tests/README.md](scripts/tests/README.md)
+- The package's row in the Maintenance table in [README.md](README.md), and its sections, table, commands and pkgcheck exception in [scripts/tests/README.md](scripts/tests/README.md)
 - Any link to the package's README elsewhere
 
 Tell users in the pull request to remove a `package.mask` for `<package>::gentoo` if they added one. When upstream has the fix but Gentoo hasn't shipped it, keep the package and update its README's upstream status.

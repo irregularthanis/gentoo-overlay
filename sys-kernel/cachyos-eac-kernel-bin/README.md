@@ -18,6 +18,7 @@ This package installs CachyOS's signed `linux-cachyos-eac` kernel, unmodified, s
 - [Recovery](#recovery)
 - [Troubleshooting](#troubleshooting)
 - [Package details](#package-details)
+- [Maintenance](#maintenance)
 - [Further reading](#further-reading)
 
 ## How it works
@@ -510,6 +511,38 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 AMD and Intel GPUs work, because their drivers are part of the kernel.
 
 **NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules and 620.85.02 for the open modules (`~amd64` in Gentoo). Nobody has booted them on Gentoo yet, so read that package's README first. NVIDIA users should set `USE=nvidia` on this package; see [Updating the EAC kernel](#updating-the-eac-kernel).
+
+## Maintenance
+
+This covers the four packages repackaged from CachyOS (this one, [`systemd-boot-cachyos-signed-bin`](../../sys-boot/systemd-boot-cachyos-signed-bin/README.md), [`cachyos-eac-signing-key`](../../app-crypt/cachyos-eac-signing-key/README.md) and [`cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md)) and the [`cachyos-eac`](../../app-admin/cachyos-eac-tools/README.md) tool, which share one bump workflow and one CI.
+
+**Following CachyOS.** A [daily workflow](../../.github/workflows/cachyos-eac-bump.yml) runs `scripts/bump.py --prune`:
+
+- When a CachyOS release is complete on the mirror (generic and x86-64-v3 builds, and both NVIDIA variants), it adds the ebuilds.
+- If CachyOS's x86-64-v3 repository skipped the release (it already has a newer kernel), the new ebuilds set `V3_REPO` to the generic repository, so `USE=x86-64-v3` installs the generic build of that version instead of the overlay waiting forever.
+- Releases are followed from the generic repository, so one that only the x86-64-v3 repository has is never added.
+- It updates the versions in the [package table](../../README.md#packages) and the `nvidia-drivers` versions in the NVIDIA package's README.
+
+The workflow then regenerates the Manifests and metadata cache in a Gentoo container and checks that the new kernel and systemd-boot carry only the CachyOS EAC CA's signature (CA fingerprint pinned). It runs pkgcheck and the tests, opens a pull request with a table of the old and new versions, and starts the [CachyOS EAC CI](../../.github/workflows/cachyos-eac-ci.yml) on it. Nothing is merged automatically. Run by hand with **verify**, it re-downloads every package file and checks all Manifests and signatures.
+
+**When something is wrong**, the daily run fails and GitHub emails it:
+
+- a package's newest version can no longer be downloaded;
+- a CachyOS release has stayed incomplete on the mirror for more than three days;
+- a package has gone from CachyOS's repository.
+
+A complete release still gets its pull request first. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
+
+**By hand:** `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new releases. `--prune` removes ebuilds whose package files CachyOS no longer serves, but never the newest one, and stops on any mirror error instead of treating it as "file gone". Then run `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis`.
+
+**Tests.** The [CachyOS EAC CI](../../.github/workflows/cachyos-eac-ci.yml) runs on pushes and pull requests that change these packages, `cachyos-eac`, `bump.py` or their tests:
+
+- `test_bump.py`: `bump.py`, offline.
+- `test_cachyos_eac.sh`: the tool's command line handling, signature check and `status`, against CachyOS's real files and test certificates.
+- shellcheck and pkgcheck.
+- On pull requests, `test_install.sh` in a Gentoo container: installs the packages, checks them, removes them, runs depclean and checks that nothing is left.
+
+What each test checks and how to run them: [scripts/tests/README.md](../../scripts/tests/README.md).
 
 ## Further reading
 
