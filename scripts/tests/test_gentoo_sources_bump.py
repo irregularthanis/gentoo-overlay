@@ -121,6 +121,45 @@ class Overlay:
         return {p.relative_to(self.root): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
 
 
+class TestPrepareTree(unittest.TestCase):
+    def test_portage_user_can_reach_the_temp_dir(self):
+        # With FEATURES=userpriv the unpack phase runs as the portage user;
+        # tempfile's 0700 directory made it fail on gentoo-sources-7.3.9
+        seen = {}
+
+        def fake_run(cmd, env, **kwargs):
+            seen["mode"] = Path(env["PORTAGE_TMPDIR"]).stat().st_mode & 0o777
+            return subprocess.CompletedProcess(cmd, 1, stdout="stop here")
+
+        real_run = kbump.subprocess.run
+        kbump.subprocess.run = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaises(RuntimeError):
+                    kbump.prepare_tree(Path(f"{PN}-7.3.9.ebuild"), Path(tmp))
+        finally:
+            kbump.subprocess.run = real_run
+        self.assertEqual(seen["mode"], 0o755)
+
+    def test_finds_the_tree_in_portages_build_dir(self):
+        # Portage unpacks to PORTAGE_TMPDIR/portage/<category>/<PF>/work, not
+        # .../<category>/<PN>/<PF>/work
+        def fake_run(cmd, env, **kwargs):
+            tmp = Path(env["PORTAGE_TMPDIR"])
+            (tmp / "portage" / "sys-kernel" / f"{PN}-7.3.9" / "work" / "linux-7.3.9-gentoo").mkdir(parents=True)
+            return subprocess.CompletedProcess(cmd, 0, stdout="")
+
+        real_run = kbump.subprocess.run
+        kbump.subprocess.run = fake_run
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                tree = kbump.prepare_tree(Path(f"{PN}-7.3.9.ebuild"), Path(tmp))
+                self.assertEqual(tree, Path(tmp) / "portage" / "sys-kernel" / f"{PN}-7.3.9" / "work"
+                                 / "linux-7.3.9-gentoo")
+        finally:
+            kbump.subprocess.run = real_run
+
+
 class TestVersions(unittest.TestCase):
     def test_order(self):
         order = ["7.3.8_rc1", "7.3.8", "7.3.8-r1", "7.3.8-r100", "7.3.9", "7.3.10", "7.4", "7.10.1"]
