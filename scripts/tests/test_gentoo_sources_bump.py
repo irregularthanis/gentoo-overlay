@@ -319,6 +319,16 @@ class TestBump(unittest.TestCase):
         self.assertEqual(self.o.snapshot(), before)
         self.assertIn("genpatches don't apply", summary.read_text())
 
+    def test_prepare_failure_output_in_the_log(self):
+        # A run that changes nothing opens no pull request, so Portage's
+        # output has to reach the log, not only the summary
+        self.o.add_gentoo("7.3.9", gentoo_text())
+        self.o.add_tree("7.3.9", None)
+        rc, out = self.o.run()
+        self.assertEqual(rc, 3)
+        self.assertIn(f"Portage's output for {PN}-7.3.9.ebuild:", out)
+        self.assertIn("genpatches don't apply", out)
+
     def test_new_version_patch_fails(self):
         self.o.add_gentoo("7.3.9", gentoo_text())
         self.o.add_tree("7.3.9", [line.replace("line 5", "cinco") for line in SOURCE])

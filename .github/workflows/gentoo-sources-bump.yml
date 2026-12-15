@@ -75,6 +75,16 @@ jobs:
             exit "$rc"
           fi
 
+      # The summary otherwise only reaches the pull request, and a run that
+      # changes nothing (e.g. Portage couldn't prepare a new version) opens
+      # none: show it on the run page too
+      - name: Run summary
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/summary.md" ]; then
+            cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Changes
         id: changes
         run: |

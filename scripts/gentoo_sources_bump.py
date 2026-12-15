@@ -450,6 +450,9 @@ def bump(root, gentoo, dry_run, run, prepare=prepare_tree):
             except RuntimeError as e:
                 run.patch_output = str(e)
                 run.problem(f"Portage couldn't prepare Gentoo's {g.name}, so the patch couldn't be tried")
+                # Also in the log: the summary only reaches a pull request,
+                # and a run that changes nothing opens none
+                print(f"Portage's output for {g.name}:\n{str(e).rstrip()}")
                 continue
             status, ported = port_patch(patch_text, tree, run)
         if status == "upstream":
