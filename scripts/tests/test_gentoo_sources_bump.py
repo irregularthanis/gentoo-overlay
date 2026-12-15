@@ -33,7 +33,13 @@ REAL_EBUILD = REAL_EBUILDS[-1]
 REAL_PVR = kbump.ebuild_pvr(REAL_EBUILD)
 REAL_PV = kbump.split_pvr(REAL_PVR)[0]
 OUR_PATCH = f"{PN}-{REAL_PV}-{kbump.PATCH_NAME}"
-ISM = "drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_ism.c"
+# The scenario tests start from an overlay carrying only this version,
+# whatever the real overlay carries (TestRealFiles checks the real files)
+BASE_PV = "7.3.8"
+BASE_PVR = kbump.overlay_pvr(BASE_PV)
+BASE_EBUILD = f"{PN}-{BASE_PVR}.ebuild"
+BASE_PATCH = f"{PN}-{BASE_PV}-{kbump.PATCH_NAME}"
+ISM ="drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_ism.c"
 GENTOO_KEYWORDS = "~alpha ~amd64 ~arm ~arm64 ~x86"
 
 SOURCE = [f"line {i}\n" for i in range(1, 11)]
@@ -65,16 +71,37 @@ class Overlay:
         self.prepared = []
         shutil.copytree(REAL_PKG, self.root / CP)
         shutil.copy(ROOT / "README.md", self.root / "README.md")
+        pkg = self.root / CP
+        gentoo_name = f"{PN}-{BASE_PV}.ebuild"
+        for p in pkg.glob(f"{PN}-*.ebuild"):
+            p.unlink()
+        (pkg / BASE_EBUILD).write_text(kbump.make_ebuild(gentoo_text(), gentoo_name))
         cache = self.root / "metadata" / "md5-cache" / "sys-kernel"
         cache.mkdir(parents=True)
-        (cache / f"{PN}-{REAL_PVR}").write_text("cache entry\n")
+        (cache / f"{PN}-{BASE_PVR}").write_text("cache entry\n")
         (cache / "cachyos-eac-kernel-bin-7.3.7_p3").write_text("another package's entry\n")
-        files = self.root / CP / "files"
+        files = pkg / "files"
         for p in files.iterdir():
             p.unlink()
-        (files / OUR_PATCH).write_text(stand_in_patch(REAL_PV))
+        (files / BASE_PATCH).write_text(stand_in_patch(BASE_PV))
+        self._base_docs(gentoo_name)
         (self.gentoo / CP).mkdir(parents=True)
-        self.add_gentoo(kbump.gentoo_pvr(REAL_PVR), gentoo_text())
+        self.add_gentoo(BASE_PV, gentoo_text())
+
+    def _base_docs(self, gentoo_name):
+        """The real docs, with the lines the script maintains set to BASE_PVR."""
+        readme = self.root / "README.md"
+        row = re.compile(r"^(\| \[`" + re.escape(CP) + r"`\]\([^)]*\) \| )[^|]+( \|)", re.M)
+        readme.write_text(row.sub(rf"\g<1>{BASE_PVR}\g<2>", readme.read_text(), count=1))
+        doc = self.root / CP / "README.md"
+        text = doc.read_text()
+        text = re.sub(r"^Current versions: .*$",
+                      lambda _: f"Current versions: **{BASE_PVR}** (from Gentoo's `{gentoo_name}`).",
+                      text, count=1, flags=re.M)
+        text = kbump.FIXED_LINE.sub(lambda _: "Gentoo versions with the fix: none yet.", text, count=1)
+        text = re.sub(r"^## Changes\n\n.*\Z", lambda _: f"## Changes\n\n- **{BASE_PVR}:** first version.\n",
+                      text, count=1, flags=re.M | re.S)
+        doc.write_text(text)
 
     def add_gentoo(self, pvr, text):
         (self.gentoo / CP / f"{PN}-{pvr}.ebuild").write_text(text)
@@ -297,30 +324,30 @@ class TestBump(unittest.TestCase):
         self.assertEqual(self.o.snapshot(), before)
 
     def test_gentoo_changed_its_ebuild(self):
-        gentoo_eb = self.o.gentoo / CP / f"{PN}-{kbump.gentoo_pvr(REAL_PVR)}.ebuild"
+        gentoo_eb = self.o.gentoo / CP / f"{PN}-{BASE_PV}.ebuild"
         gentoo_eb.write_text(gentoo_eb.read_text().replace('K_GENPATCHES_VER="', 'K_GENPATCHES_VER="1'))
         doc_before = self.o.package_readme()
         rc, out = self.o.run()
         self.assertEqual(rc, 0)
         self.assertIn("updated to match", out)
-        self.assertIn('K_GENPATCHES_VER="1', (self.o.root / CP / REAL_EBUILD.name).read_text())
+        self.assertIn('K_GENPATCHES_VER="1', (self.o.root / CP / BASE_EBUILD).read_text())
         self.assertEqual(self.o.package_readme(), doc_before)
         self.assertEqual(self.o.prepared, [], "same version: no tree prepared")
 
     def test_new_revision(self):
-        pv = REAL_PV
+        pv = BASE_PV
         self.o.add_gentoo(f"{pv}-r1", gentoo_text())
         rc, out = self.o.run()
         self.assertEqual(rc, 0, out)
         self.assertEqual(self.o.ebuilds(), [f"{PN}-{pv}-r101.ebuild"])
-        self.assertEqual(self.o.files(), [OUR_PATCH])
+        self.assertEqual(self.o.files(), [BASE_PATCH])
         self.assertEqual(self.o.prepared, [], "same kernel version: nothing to prepare")
         self.assertEqual(self.o.readme_row().split("|")[2].strip(), f"{pv}-r101")
         doc = self.o.package_readme()
         self.assertIn(f"Current versions: **{pv}-r101** (from Gentoo's `{PN}-{pv}-r1.ebuild`).", doc)
         self.assertIn(f"## Changes\n\n- **{pv}-r101:**", doc)
         cache = self.o.root / "metadata/md5-cache/sys-kernel"
-        self.assertFalse((cache / f"{PN}-{REAL_PVR}").exists())
+        self.assertFalse((cache / f"{PN}-{BASE_PVR}").exists())
         self.assertTrue((cache / "cachyos-eac-kernel-bin-7.3.7_p3").exists(), "another package's cache entry is kept")
 
     def test_new_version_patch_applies_with_offset(self):
@@ -332,7 +359,7 @@ class TestBump(unittest.TestCase):
         self.assertEqual(self.o.prepared, [f"{PN}-7.3.9.ebuild"], "Gentoo's own ebuild is prepared")
         self.assertEqual(self.o.ebuilds(), [f"{PN}-7.3.8-r100.ebuild", f"{PN}-7.3.9-r100.ebuild"])
         new_patch = f"{PN}-7.3.9-{kbump.PATCH_NAME}"
-        self.assertEqual(self.o.files(), sorted([OUR_PATCH, new_patch]))
+        self.assertEqual(self.o.files(), sorted([BASE_PATCH, new_patch]))
         patch = self.o.root / CP / "files" / new_patch
         self.assertIn(f"Against {PN} 7.3.9.", patch.read_text())
         self.assertIn("Stand-in for the amdgpu fix.", patch.read_text())
@@ -377,7 +404,7 @@ class TestBump(unittest.TestCase):
         self.assertIn("problem: the patch doesn't apply to 7.3.9", out)
         self.assertEqual(self.o.ebuilds(), [f"{PN}-7.3.8-r100.ebuild", f"{PN}-7.3.9-r100.ebuild"])
         new_patch = self.o.root / CP / "files" / f"{PN}-7.3.9-{kbump.PATCH_NAME}"
-        self.assertEqual(new_patch.read_text(), stand_in_patch(REAL_PV), "the old patch, for porting")
+        self.assertEqual(new_patch.read_text(), stand_in_patch(BASE_PV), "the old patch, for porting")
         text = summary.read_text()
         self.assertIn("**Needs attention:**", text)
         self.assertIn("FAILED", text)
@@ -405,10 +432,10 @@ class TestBump(unittest.TestCase):
         rc, out = self.o.run()
         self.assertEqual(rc, 0, out)
         self.assertIn("has the fix", out)
-        self.assertEqual(self.o.ebuilds(), [REAL_EBUILD.name])
-        self.assertEqual(self.o.files(), [OUR_PATCH])
+        self.assertEqual(self.o.ebuilds(), [BASE_EBUILD])
+        self.assertEqual(self.o.files(), [BASE_PATCH])
         self.assertIn("Gentoo versions with the fix: 7.3.9.", self.o.package_readme())
-        self.assertEqual(self.o.versions(), REAL_PVR)
+        self.assertEqual(self.o.versions(), BASE_PVR)
 
     def test_known_fixed_series_is_not_prepared_again(self):
         self.o.add_gentoo("7.3.9", gentoo_text())
@@ -477,11 +504,11 @@ class TestBump(unittest.TestCase):
     def test_missing_docs_line_is_a_problem(self):
         doc = self.o.root / CP / "README.md"
         doc.write_text(re.sub(r"^Current versions: .*\n", "", doc.read_text(), flags=re.M))
-        self.o.add_gentoo(f"{REAL_PV}-r1", gentoo_text())
+        self.o.add_gentoo(f"{BASE_PV}-r1", gentoo_text())
         rc, out = self.o.run()
         self.assertEqual(rc, 3)
         self.assertIn("no 'Current versions:' line", out)
-        self.assertEqual(self.o.readme_row().split("|")[2].strip(), f"{REAL_PV}-r101")
+        self.assertEqual(self.o.readme_row().split("|")[2].strip(), f"{BASE_PV}-r101")
 
 
 
@@ -546,11 +573,11 @@ class TestKeptVersions(unittest.TestCase):
 
     def test_revision_of_an_older_kept_version(self):
         self.carry("7.4.1")
-        self.o.add_gentoo(f"{REAL_PV}-r1", gentoo_text())
-        self.o.remove_gentoo(REAL_PV)
+        self.o.add_gentoo(f"{BASE_PV}-r1", gentoo_text())
+        self.o.remove_gentoo(BASE_PV)
         rc, out = self.o.run()
         self.assertEqual(rc, 0, out)
-        self.assertEqual(self.o.ebuilds(), [f"{PN}-{REAL_PV}-r101.ebuild", f"{PN}-7.4.1-r100.ebuild"])
+        self.assertEqual(self.o.ebuilds(), [f"{PN}-{BASE_PV}-r101.ebuild", f"{PN}-7.4.1-r100.ebuild"])
         self.assertEqual(self.o.prepared, [f"{PN}-7.4.1.ebuild"], "a revision is not prepared")
 
     def test_never_adds_older_kernels(self):
