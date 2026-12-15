@@ -202,12 +202,19 @@ def prepare_tree(ebuild, tmp):
     """Has Portage unpack and prepare Gentoo's ebuild under tmp (the kernel
     tarball plus genpatches, as installed) and returns the source tree. Runs
     in the bump workflow's stage3 container, as root."""
+    # tempfile makes tmp root-only (0700), but with FEATURES=userpriv (on in
+    # stage3) the unpack phase runs as the portage user, which must reach
+    # PORTAGE_TMPDIR/portage
+    os.chmod(tmp, 0o755)
     env = dict(os.environ, PORTAGE_TMPDIR=str(tmp))
     r = subprocess.run(["ebuild", str(ebuild), "clean", "prepare"], env=env, text=True,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if r.returncode != 0:
         raise RuntimeError(f"ebuild {ebuild.name} prepare failed:\n{r.stdout[-4000:]}")
-    work = Path(tmp) / "portage" / CP / ebuild.name[:-len(".ebuild")] / "work"
+    # Portage's build dir is PORTAGE_TMPDIR/portage/<category>/<PF>
+    work = Path(tmp) / "portage" / CP.split("/")[0] / ebuild.name[:-len(".ebuild")] / "work"
+    if not work.is_dir():
+        raise RuntimeError(f"ebuild {ebuild.name} prepare left no {work}")
     trees = [p for p in work.iterdir() if p.is_dir() and p.name.startswith("linux-")]
     if len(trees) != 1:
         raise RuntimeError(f"expected one linux-* tree in {work}, found {len(trees)}")
