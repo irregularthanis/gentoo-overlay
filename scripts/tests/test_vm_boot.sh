@@ -291,6 +291,12 @@ boot_vm() {
 }
 console() { tr -d '\r' < "$1"; }
 lacks() { ! grep -qE -- "$1" <(console "$2"); }  # lacks REGEX LOG
+# Kernel faults in a boot that must be clean: a WARN() (its "cut here" and
+# "WARNING: CPU:" lines), a stack trace, BUG, Oops or panic. Not "panic=-1" on
+# the command line, "drm panic" (a feature's name) or the "Speculative Return
+# Stack Overflow: WARNING" notice about the runner's CPU.
+KERNEL_FAULT='\[ cut here \]|WARNING: CPU: |Call Trace:|BUG: |Oops: |Kernel panic'
+no_faults() { t_check "$1: no kernel warning, stack trace, BUG, Oops or panic" lacks "$KERNEL_FAULT" "$2"; }
 
 # The status lines between the markers, without carriage returns
 status_lines() { tr -d '\r' < "$1" | sed -n "/^$MARK status begin/,/^$MARK status end/p"; }
@@ -326,6 +332,7 @@ phase_boot() {
 	t_check "status exited 0" grep -qx "$MARK status end rc=0" <(tr -d '\r' < "$log")
 
 	t_check "the console shows the kernel's messages (Linux version)" grep -q "Linux version" <(console "$log")
+	no_faults "the EAC boot" "$log"
 
 	# The cases that must fail. A machine the firmware refuses to boot sits in
 	# the boot menu, so these get a minute.
@@ -363,6 +370,7 @@ phase_boot() {
 	t_check "status reports the second signature" \
 		grep -qE '^\[FAIL\] .*/vmlinuz: 2 signatures, EAC needs the CachyOS signature only$' <(status_lines "$log")
 	t_check "status exits 1 for it" grep -qx "$MARK status end rc=1" <(console "$log")
+	no_faults "the double-signed kernel's boot" "$log"
 
 	echo "=== An EFI program as the initramfs (issue #1)"
 	dir=$OUT/run-efi-initramfs
@@ -396,6 +404,7 @@ phase_boot() {
 		grep -qE "^BootOrder: ([0-9A-F]{4},)+$num$" <(console "$log" | sed -n "/^$MARK setup end/,/^$MARK boot begin/p")
 	t_check "boot restarts the machine" grep -q "^$MARK restart" <(console "$log")
 	t_check "the machine restarted rather than hanging" test "$BOOT_RC" -ne 124
+	no_faults "the setup boot" "$log"
 
 	boot_vm "$nv/run2" "$OUT/cachyos-eac-ca.crt" "$nv/esp.img" 600 "$nv/vars.fd"
 	log=$nv/run2/serial.log
@@ -411,6 +420,7 @@ phase_boot() {
 		lacks "^Boot$num" <(console "$log" | sed -n "/^$MARK remove end/,/^$MARK esp/p")
 	t_check "remove deletes the EAC files from the ESP" \
 		lacks "^$MARK esp .*(cachyos-eac|vmlinuz|initramfs)" "$log"
+	no_faults "the boot from the firmware entry" "$log"
 	finish
 }
 
