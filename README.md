@@ -49,10 +49,10 @@ emerge --depclean           # removes the previous EAC kernel
 
 | Package | Version | Summary |
 |---|---|---|
-| [`sys-kernel/cachyos-eac-kernel-bin`](sys-kernel/cachyos-eac-kernel-bin/README.md) | 7.3.7_p3 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
+| [`sys-kernel/cachyos-eac-kernel-bin`](sys-kernel/cachyos-eac-kernel-bin/README.md) | 7.3.9_p1 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](sys-boot/systemd-boot-cachyos-signed-bin/README.md) | 262.2.1_p1 | systemd-boot signed by CachyOS, for the EAC boot entry |
 | [`app-crypt/cachyos-eac-signing-key`](app-crypt/cachyos-eac-signing-key/README.md) | 1_p2 | CachyOS EAC CA certificate |
-| [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.7_p3 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
+| [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.9_p1 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
 | [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.11 | `cachyos-eac`: sets up and checks the EAC boot entry |
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | 4.20.5-r100 | Gentoo's Xfce settings with a "Mirror of" option: mirror some displays, extend the others |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | 1.1-r100 | Gentoo's OpenRGB Effects plugin with the Sequence effect's one-frame flash fixed |
