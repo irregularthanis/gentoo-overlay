@@ -36,14 +36,14 @@ The patch file is the `amdgpu_dm_ism.c` part of the upstream commit, without its
 
 The fix is in mainline Linux. Reviewed by Leo Li (AMD) and applied by Alex Deucher:
 
-| Tree | Status (checked 2026-12-11) |
+| Tree | Status (checked 2026-12-18) |
 |---|---|
 | Mainline | Merged on 2026-12-11 as [`7b7139e470ec`](https://github.com/torvalds/linux/commit/7b7139e470ec9e4d9901ba252c2e2bee22f5dbcb), in Dave Airlie's `drm-fixes-2026-12-12` pull, after 7.4-rc6. First release: 7.4-rc7, then 7.4 |
-| Stable (7.3.y) | Not yet: not in `linux-7.3.y` (newest release 7.3.8) and not in the stable queue. The mainline commit carries `Cc: stable@vger.kernel.org` and a `Fixes:` tag, which ask the stable maintainers to backport it |
+| Stable (7.3.y) | Queued for the next 7.3.y release, not in one yet (newest: 7.3.9). The mainline commit carries `Cc: stable@vger.kernel.org` and a `Fixes:` tag. Its KUnit test didn't apply to 7.3.y, so Sasha Levin [posted the backport](https://lore.kernel.org/stable/20261215231715.13255-1-sashal@kernel.org/) without the test on 2026-12-15, with the same `amdgpu_dm_ism.c` change as this package's patch. Greg Kroah-Hartman [queued it](https://git.kernel.org/pub/scm/linux/kernel/git/stable/stable-queue.git/commit/?id=d31087a5612256cd5880fa4126f1e0903b525b55) on 2026-12-16 |
 | AMD's `drm-next` (agd5f) | [`712a9f853a44`](https://gitlab.freedesktop.org/agd5f/linux/-/commit/712a9f853a44510de019e784e8ef272fabe9a46a), the commit the mainline one was cherry-picked from |
 | `amd-staging-drm-next` | `c0819c15b0e8` |
 
-Gentoo's gentoo-sources 7.3.8 doesn't have it, so this package still carries it. When a stable 7.3.y with the backport reaches Gentoo, or a 7.4 kernel does, the daily workflow finds the patch applies in reverse and records that version in the "Gentoo versions with the fix" line above.
+Gentoo's gentoo-sources 7.3.9 doesn't have it, so this package still carries it. When a stable 7.3.y with the backport reaches Gentoo, or a 7.4 kernel does, the daily workflow finds the patch applies in reverse and records that version in the "Gentoo versions with the fix" line above.
 
 - Bug report: [drm/amd#6115](https://gitlab.freedesktop.org/drm/amd/-/issues/6115). [drm/amd#4906](https://gitlab.freedesktop.org/drm/amd/-/issues/4906) (RX 7900 XTX) likely has the same cause.
 - Review: [v2 on amd-gfx](https://lore.kernel.org/r/20261116001151.28754-1-claudioforain@gmail.com/), the version applied. [v1](https://lore.kernel.org/r/20261109230147.16302-1-claudioforain@gmail.com/) took a different approach and was dropped.
@@ -140,7 +140,7 @@ The package's [CI](../../.github/workflows/gentoo-sources-ci.yml) runs when the 
 
 Details: [scripts/tests/README.md](../../scripts/tests/README.md#gentoo-sources).
 
-How the fix was checked: ISM and DC traces while moving the cursor on the owner's desktop (RX 9070 XT, Xorg, a 240 Hz display and a rotated 60 Hz display), before and after, with static desktop power measured both ways; and the driver's ISM KUnit tests, including new ones for this case. The owner's desktop runs a 7.3.3 kernel with the fix.
+How the fix was checked: ISM and DC traces while moving the cursor on the owner's desktop (RX 9070 XT, Xorg, a 240 Hz display and a rotated 60 Hz display), before and after, with static desktop power measured both ways; and the driver's ISM KUnit tests, including new ones for this case. The owner's desktop runs a kernel built from this package's 7.3.9-r100.
 
 ## Changes
 
