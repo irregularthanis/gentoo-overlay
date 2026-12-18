@@ -186,7 +186,7 @@ For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS
 
 | Step | What happens |
 |---|---|
-| Set up | Gentoo repository (`emerge-webrsync`), the overlay, `~amd64` for it, prebuilt dependencies. Records every path on the system, the world file, `/etc/fstab`, `/boot` and `/efi` |
+| Set up | Gentoo repository (`emerge-webrsync`), the overlay, `~amd64` for it, prebuilt dependencies. Updates any installed package that installing the four would upgrade or downgrade, such as the stage3's glibc once Gentoo masks it, because removing them wouldn't undo that. Then records every path on the system, the world file, `/etc/fstab`, `/boot` and `/efi` |
 | Install | `emerge` the signing key, systemd-boot, `cachyos-eac-tools` and the kernel, as the guide does |
 | Check the installed packages | All four are installed. The tool runs, and reports "not set up" without an ESP. `/etc/cachyos-eac.conf` has only comments. The CA has the pinned fingerprint, and its DER and sbctl copies are the same certificate. systemd-boot and every kernel file are byte-identical to CachyOS's package. Both carry only the CachyOS EAC CA signature (the tool's own check). depmod ran, and kmod reads the zstd-compressed modules. The kernel's install step pointed to the guide. `/etc/fstab`, `/boot` and `/efi` are unchanged |
 | Remove | `emerge --unmerge` the four packages |

@@ -113,6 +113,21 @@ snapshot() {
 KNOWN_ADDED='^f /etc/(group|gshadow|passwd|shadow)-$'
 KNOWN_REMOVED='^d /usr/src$'
 
+# base_upgrades: the installed packages that emerge would upgrade or downgrade
+# while installing ours, e.g. the stage3's glibc after Gentoo masked it. The
+# packages' names, from a source-only pretend run, so they carry no binary
+# package build numbers.
+base_upgrades() {
+	local cpvs
+	cpvs=$(emerge --pretend --quiet --usepkg=n --getbinpkg=n "${PACKAGES[@]}" 2>/dev/null |
+		awk 'match($0, /^\[[^]]*\]/) { f = substr($0, 2, RLENGTH - 2)
+			split(substr($0, RLENGTH + 1), rest, " ")
+			if (f ~ /[UD]/ && f !~ /N/) print rest[1] }' | sed 's/:.*//') || true
+	[[ -n $cpvs ]] || return 0
+	# shellcheck disable=SC2086 # one argument per package
+	python3 -I -c 'import sys, portage.versions as v; print(*(v.cpv_getkey(c) for c in sys.argv[1:]))' $cpvs
+}
+
 # The boot setup, which the packages must never touch
 boot_state() {
 	{
@@ -153,6 +168,16 @@ phase_setup() {
 	# shellcheck disable=SC2016 # $* belongs to the stand-in, not this script
 	printf '#!/bin/sh\necho "reboot${*:+ $*}" >> %s/reboot.log\n' "$STATE" > /usr/local/sbin/reboot
 	chmod 755 /usr/local/sbin/reboot
+
+	# Upgrades of installed packages that installing ours would bring are part
+	# of the baseline: removal and depclean don't undo them
+	local upgrades
+	upgrades=$(base_upgrades)
+	if [[ -n $upgrades ]]; then
+		echo "Upgrading before the baseline: $upgrades"
+		# shellcheck disable=SC2086 # one argument per package
+		emerge --oneshot --update $upgrades
+	fi
 
 	# Anything depclean would remove anyway isn't part of the baseline
 	emerge --depclean
