@@ -38,6 +38,16 @@ OUR_PATCH = f"{PN}-{REAL_PV}-{kbump.PATCH_NAME}"
 BASE_PV = "7.3.8"
 BASE_PVR = kbump.overlay_pvr(BASE_PV)
 BASE_EBUILD = f"{PN}-{BASE_PVR}.ebuild"
+
+
+def assert_changes_list(tc, doc, newest):
+    """The README's Changes list starts with an entry the bump script writes
+    (a version added, or one retired; a retirement alone puts the retired
+    version first) and has an entry for the newest version carried."""
+    tc.assertIn("## Changes\n\n", doc)
+    changes = doc.split("## Changes\n\n", 1)[1]
+    tc.assertRegex(changes.splitlines()[0], r"^- \*\*\d[^*:]*(:\*\*|\*\* retired:) ")
+    tc.assertIn(f"- **{newest}:**", changes)
 BASE_PATCH = f"{PN}-{BASE_PV}-{kbump.PATCH_NAME}"
 ISM ="drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_ism.c"
 GENTOO_KEYWORDS = "~alpha ~amd64 ~arm ~arm64 ~x86"
@@ -249,7 +259,7 @@ class TestRealFiles(unittest.TestCase):
         doc = (REAL_PKG / "README.md").read_text()
         current = ", ".join(f"**{v}** (from Gentoo's `{PN}-{kbump.gentoo_pvr(v)}.ebuild`)" for v in pvrs)
         self.assertIn(f"Current versions: {current}.", doc)
-        self.assertIn(f"## Changes\n\n- **{REAL_PVR}:**", doc)
+        assert_changes_list(self, doc, REAL_PVR)
 
     def test_docs_record_versions_with_the_fix(self):
         self.assertIsNotNone(kbump.read_fixed(REAL_PKG), "the README has the 'Gentoo versions with the fix' line")
@@ -542,6 +552,17 @@ class TestKeptVersions(unittest.TestCase):
         self.assertFalse((self.o.root / "metadata/md5-cache/sys-kernel" / f"{PN}-7.3.8-r100").exists())
         self.assertEqual(self.o.versions(), "7.3.9-r100")
         self.assertIn(f"- **7.3.8-r100** retired: Gentoo removed `{PN}-7.3.8.ebuild`.", self.o.package_readme())
+
+    def test_retired_alone_keeps_the_docs_valid(self):
+        """Gentoo removes a version and adds none: the retirement is the first
+        Changes entry, and the docs still pass the real-files checks."""
+        self.carry("7.3.9")
+        self.o.remove_gentoo("7.3.8")
+        rc, out = self.o.run()
+        self.assertEqual(rc, 0, out)
+        doc = self.o.package_readme()
+        self.assertTrue(doc.split("## Changes\n\n", 1)[1].startswith("- **7.3.8-r100** retired: "))
+        assert_changes_list(self, doc, "7.3.9-r100")
 
     def test_replaced_in_its_series(self):
         """Gentoo replaces 7.3.8 with 7.3.10 in one go: retire one, port to the other."""

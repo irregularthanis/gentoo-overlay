@@ -80,7 +80,7 @@ Ask the owner, with a recommendation, before you start:
 - **`metadata.xml`:** maintainer `irregularthanis` (`evil.arthanis@gmail.com`), a `longdescription` saying it is Gentoo's package plus the fix, Gentoo's `<use>` flags and `<upstream>` remote-ids.
 - **`README.md`** with a linked ToC and these lines, which the bump script and its tests rely on:
   - ``Current version: **<pvr>**, from Gentoo's `<gentoo ebuild name>`.`` For a package keeping several versions (gentoo-sources): ``Current versions: **<pvr>** (from Gentoo's `<name>`), …`` and `Gentoo versions with the fix: none yet.`
-  - A `## Changes` list whose first entry is `- **<pvr>:** …`.
+  - A `## Changes` list whose first entry is `- **<pvr>:** …`. A package keeping several versions (gentoo-sources) can also start it with `- **<pvr>** retired: …`, when the bump retires a version and adds none; it still has a `- **<pvr>:**` entry for its newest version.
 
   Model it on an existing package README. Cover the bug, what the patch changes, where it is upstream (links to the commit or merge request, issue and review, and its status with a date), installing (including removing an `/etc/portage/patches` copy), how it takes precedence over Gentoo's package, following Gentoo (with the command to run the bump by hand), tests, and changes. Check the slot: most packages have one slot, so the overlay's version replaces Gentoo's, but gentoo-sources has `SLOT="${PVR}"`, so the two sit side by side.
 
