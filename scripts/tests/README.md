@@ -186,7 +186,7 @@ For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS
 
 | Step | What happens |
 |---|---|
-| Set up | Gentoo repository (`emerge-webrsync`), the overlay, `~amd64` for it, prebuilt dependencies. Records every path on the system, the world file, `/etc/fstab`, `/boot` and `/efi` |
+| Set up | Gentoo repository (`emerge-webrsync`), the overlay, `~amd64` for it, prebuilt dependencies. Updates any installed package that installing the four would upgrade or downgrade, such as the stage3's glibc once Gentoo masks it, because removing them wouldn't undo that. Then records every path on the system, the world file, `/etc/fstab`, `/boot` and `/efi` |
 | Install | `emerge` the signing key, systemd-boot, `cachyos-eac-tools` and the kernel, as the guide does |
 | Check the installed packages | All four are installed. The tool runs, and reports "not set up" without an ESP. `/etc/cachyos-eac.conf` has only comments. The CA has the pinned fingerprint, and its DER and sbctl copies are the same certificate. systemd-boot and every kernel file are byte-identical to CachyOS's package. Both carry only the CachyOS EAC CA signature (the tool's own check). depmod ran, and kmod reads the zstd-compressed modules. The kernel's install step pointed to the guide. `/etc/fstab`, `/boot` and `/efi` are unchanged |
 | Remove | `emerge --unmerge` the four packages |
@@ -257,7 +257,25 @@ Each boot has a time limit. A machine the firmware refuses waits in its boot men
 | An EFI program as the initramfs, like the unified kernel image of [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1) | The kernel copied over the initramfs | 5 min | The kernel starts, can't unpack the initramfs and panics without a root filesystem |
 | `setup`, `boot` and `remove` with the firmware's boot variables (two boots) | Both markers; the ESP and OVMF's variables are kept from the first boot to the second | 10 min each | First boot: `setup` creates the firmware entry `Easy Anti-Cheat (CachyOS kernel)` and puts it last in `BootOrder`, and `boot` sets `BootNext` to it and restarts through `systemctl reboot`. Second boot: `BootCurrent` is the new entry and `BootNext` is used up. The entry is still in `BootOrder` (OVMF reorders it at boot, so "last" is checked after `setup`). `status` passes, and `remove` deletes the firmware entry and the EAC files from the ESP |
 
+The boots that must be clean (the EAC entry, the double-signed kernel and both firmware-variable boots) are also checked for kernel faults on the serial console: a `WARN()` (`[ cut here ]`, `WARNING: CPU:`), `Call Trace:`, `BUG:`, `Oops:` or `Kernel panic`. One of them fails the run.
+
 The serial console logs are kept as the run's `vm-boot-serial` artifact.
+
+**Failures and warnings in a passing run.** The job's log shows some failures on purpose, and some warnings that don't concern the boot. None of them fails the run:
+
+| In the log | From | Why |
+|---|---|---|
+| `Kernel panic - not syncing: VFS: Unable to mount root fs`, after `Initramfs unpacking failed: invalid magic` | An EFI program as the initramfs | The expected result: the check `it panics` passes on it |
+| `Error loading EFI binary …\vmlinuz: Access denied` and `BdsDxe: failed to start … Access Denied` | The kernel signed only by another key | The firmware refusing the kernel, which the check expects |
+| `BdsDxe: failed to load … Access Denied` | `db` without the CachyOS EAC CA | The firmware refusing systemd-boot, which the check expects |
+| `[FAIL]` lines and `1 check(s) failed` from `cachyos-eac status` | The kernel with a second signature | `status` reporting the second signature, which the check expects |
+| `QEMU exited with 124` | The two refused boots | The firmware waits in its boot menu until the time limit |
+| `Speculative Return Stack Overflow: WARNING: See …` | Every boot | A notice about a mitigation setting of the runner's AMD CPU, not a kernel fault |
+| `panic=-1`, `drm panic` | Every boot | The command line option the test sets, and the name of a kernel feature |
+| `perl: warning: Setting locale failed`, `DeprecationWarning: Implicit None …`, git's `hint:` lines | Building the image, installing `virt-firmware` | Setup tools; the container has no locales configured |
+
+The other jobs' logs have their own: `cachyos-eac status` in [test_install.sh](#test_installsh) prints `[FAIL]` lines for Secure Boot, the TPM and `db`, because a container has none of them.
+
 
 Not covered: Epic's own check of the boot (it needs Epic's servers and a running game), EAC's host service (see above), and real hardware's firmware, which can differ from OVMF (Microsoft keys in `db`, its own `BootOrder` handling).
 
