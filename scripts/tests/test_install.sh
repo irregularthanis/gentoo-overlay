@@ -115,17 +115,13 @@ KNOWN_REMOVED='^d /usr/src$'
 
 # base_upgrades: the installed packages that emerge would upgrade or downgrade
 # while installing ours, e.g. the stage3's glibc after Gentoo masked it. The
-# packages' names, from a source-only pretend run, so they carry no binary
-# package build numbers.
+# pretend run resolves like the install, with Gentoo's binary packages;
+# --columns puts each package's name in its own field, without its version.
 base_upgrades() {
-	local cpvs
-	cpvs=$(emerge --pretend --quiet --usepkg=n --getbinpkg=n "${PACKAGES[@]}" 2>/dev/null |
+	{ emerge --pretend --columns "${PACKAGES[@]}" 2>/dev/null || true; } |
 		awk 'match($0, /^\[[^]]*\]/) { f = substr($0, 2, RLENGTH - 2)
 			split(substr($0, RLENGTH + 1), rest, " ")
-			if (f ~ /[UD]/ && f !~ /N/) print rest[1] }' | sed 's/:.*//') || true
-	[[ -n $cpvs ]] || return 0
-	# shellcheck disable=SC2086 # one argument per package
-	python3 -I -c 'import sys, portage.versions as v; print(*(v.cpv_getkey(c) for c in sys.argv[1:]))' $cpvs
+			if (f ~ /[UD]/ && f !~ /N/) print rest[1] }' | sed 's/:.*//' | sort -u | tr '\n' ' '
 }
 
 # The boot setup, which the packages must never touch
@@ -173,7 +169,7 @@ phase_setup() {
 	# of the baseline: removal and depclean don't undo them
 	local upgrades
 	upgrades=$(base_upgrades)
-	if [[ -n $upgrades ]]; then
+	if [[ -n ${upgrades// /} ]]; then
 		echo "Upgrading before the baseline: $upgrades"
 		# shellcheck disable=SC2086 # one argument per package
 		emerge --oneshot --update $upgrades
