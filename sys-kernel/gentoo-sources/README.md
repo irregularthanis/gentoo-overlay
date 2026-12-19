@@ -2,7 +2,7 @@
 
 Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is in mainline Linux, first in 7.4-rc7, and marked for the stable kernels. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's kernels automatically, series by series.
 
-Current versions: **7.3.8-r100** (from Gentoo's `gentoo-sources-7.3.8.ebuild`), **7.3.9-r100** (from Gentoo's `gentoo-sources-7.3.9.ebuild`).
+Current versions: **7.3.9-r100** (from Gentoo's `gentoo-sources-7.3.9.ebuild`).
 
 Gentoo versions with the fix: none yet.
 
@@ -144,5 +144,6 @@ How the fix was checked: ISM and DC traces while moving the cursor on the owner'
 
 ## Changes
 
+- **7.3.8-r100** retired: Gentoo removed `gentoo-sources-7.3.8.ebuild`.
 - **7.3.9-r100:** Gentoo's `gentoo-sources-7.3.9.ebuild` with the patch, from the bump workflow.
 - **7.3.8-r100:** first version, Gentoo's `gentoo-sources-7.3.8.ebuild` with the amdgpu cursor idle fix.
