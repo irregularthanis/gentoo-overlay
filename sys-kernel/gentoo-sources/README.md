@@ -4,7 +4,7 @@ Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter wit
 
 Current versions: **7.3.9-r100** (from Gentoo's `gentoo-sources-7.3.9.ebuild`).
 
-Gentoo versions with the fix: 7.3.10.
+Gentoo versions with the fix: 7.3.10, 7.4.0.
 
 ## Contents
 
