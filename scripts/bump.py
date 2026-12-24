@@ -279,15 +279,44 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         update_nvidia_versions(target if not dry else src, repo, upstream, dry)
     return pv
 
+# Switch the newest kernel or NVIDIA ebuild to the generic build when
+# CachyOS deleted its x86-64-v3 kernel file: the x86-64-v3 repository moved on
+# to a release the generic one doesn't have yet, so the overlay's newest
+# release is gone from it for good. The same fallback bump_one uses for a
+# release the x86-64-v3 repository skipped. The decision is taken on the
+# kernel file for both packages, so the kernel and its NVIDIA modules always
+# switch together. Only when every generic file is there; otherwise
+# check_installable reports the package. Returns True when it switched (or,
+# with --dry-run, would switch) the ebuild.
+def v3_gone_fallback(cp, pv, dry):
+    if not cp.startswith(("sys-kernel/", "x11-drivers/")):
+        return False
+    pn = cp.split("/")[1]
+    eb = ROOT / cp / f"{pn}-{pv}.ebuild"
+    if not eb.exists() or ebuild_v3_repo(eb) != V3_REPO:
+        return False
+    kernel_v3 = upstream_urls("sys-kernel/cachyos-eac-kernel-bin", pv)[1]
+    if mirror_has(kernel_v3):
+        return False
+    if not all(mirror_has(u) for u in upstream_urls(cp, pv, GENERIC_REPO)):
+        return False
+    print(f"{cp}: {pv}'s x86-64-v3 kernel is gone from {V3_REPO}; USE=x86-64-v3 installs the generic build")
+    note(cp, f"{pv}'s x86-64-v3 build is gone from CachyOS's x86-64-v3 repository: "
+             f"`USE=x86-64-v3` installs the generic build")
+    if not dry:
+        set_v3_repo(eb, GENERIC_REPO)
+    return True
+
 # Report a package whose newest ebuild can't be downloaded: Portage picks the
 # newest version, so the package can't be installed. (Pruning keeps the
 # newest ebuild even when its files are gone.)
-def check_installable(cp, pv):
+# v3_repo overrides the ebuild's V3_REPO (a --dry-run fallback, see main).
+def check_installable(cp, pv, v3_repo=None):
     pn = cp.split("/")[1]
     eb = ROOT / cp / f"{pn}-{pv}.ebuild"
     if not eb.exists():
         return   # --dry-run: the release was just found complete, but not added
-    missing = [u for u in upstream_urls(cp, pv, ebuild_v3_repo(eb)) if not mirror_has(u)]
+    missing = [u for u in upstream_urls(cp, pv, v3_repo or ebuild_v3_repo(eb)) if not mirror_has(u)]
     if missing:
         problem(f"{cp}: no installable version: the files of the newest ebuild, {pv}, "
                 f"are gone from the mirror: {' '.join(missing)}")
@@ -373,7 +402,9 @@ def main():
         # at least one ebuild.
         if do_prune:
             prune(cp, {pv, newest}, dry)
-        check_installable(cp, newest)
+        # A dry run checks the files the fallback would switch to
+        switched = v3_gone_fallback(cp, newest, dry)
+        check_installable(cp, newest, GENERIC_REPO if switched else None)
     if not dry:
         update_docs()
     if summary:
