@@ -111,8 +111,10 @@ def upstream_urls(cp, pv, v3_repo=V3_REPO):
     name, repo, _ = PACKAGES[cp]
     base, rel = pv.rsplit("_p", 1)
     if cp.startswith("sys-boot/"):
-        a, b, c = base.split(".")
-        ver = f"{a}.{b}_{c}-{rel}"
+        # sdboot_pv turned the "_" into a ".": the last dot is the "_"
+        # (262.3.1 -> 262.3_1, 263.1 -> 263_1)
+        head, tail = base.rsplit(".", 1)
+        ver = f"{head}_{tail}-{rel}"
     else:
         ver = f"{base}-{rel}"
     arch = "any" if cp.startswith("app-crypt/") else "x86_64"

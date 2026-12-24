@@ -90,6 +90,17 @@ class VersionMapping(unittest.TestCase):
     def test_sdboot_pv(self):
         self.assertEqual(bump.sdboot_pv("262.2_1-1"), "262.2.1_p1")
 
+    def test_sdboot_two_part_version(self):
+        """systemd 263's first CachyOS build is 263_1-1: two parts, not three."""
+        self.assertEqual(bump.sdboot_pv("263_1-1"), "263.1_p1")
+        self.assertEqual(bump.upstream_urls(SDBOOT, "263.1_p1"), [
+            f"{bump.MIRROR}/x86_64/cachyos/systemd-boot-cachyos-signed-263_1-1-x86_64.pkg.tar.zst"])
+
+    def test_sdboot_mapping_round_trips(self):
+        for v in ("262.2_1-1", "262.3_1-1", "263_1-1", "263_2-3", "263.1_1-1"):
+            url = bump.upstream_urls(SDBOOT, bump.sdboot_pv(v))[0]
+            self.assertTrue(url.endswith(f"/systemd-boot-cachyos-signed-{v}-x86_64.pkg.tar.zst"), (v, url))
+
     def test_upstream_urls_reverse_the_mapping(self):
         k = bump.upstream_urls(KERNEL, "7.3.7_p3")
         self.assertEqual(k, [
