@@ -101,6 +101,18 @@ class VersionMapping(unittest.TestCase):
             url = bump.upstream_urls(SDBOOT, bump.sdboot_pv(v))[0]
             self.assertTrue(url.endswith(f"/systemd-boot-cachyos-signed-{v}-x86_64.pkg.tar.zst"), (v, url))
 
+    def test_sdboot_ebuild_agrees_with_the_mapping(self):
+        """The ebuild's own MY_PV gives the file name upstream_urls does."""
+        import subprocess
+        eb = max((ROOT / SDBOOT).glob("*.ebuild"))
+        lines = [l for l in eb.read_text().splitlines() if l.startswith(("MY_BASE=", "MY_PV="))]
+        self.assertEqual(len(lines), 2, lines)
+        for v in ("262.2_1-1", "262.3_1-1", "263_1-1", "263_2-3", "263.1_1-1"):
+            pv = bump.sdboot_pv(v)
+            out = subprocess.run(["bash", "-c", "\n".join(lines) + '\necho "$MY_PV"'],
+                                 env={"PV": pv}, capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out, v, pv)
+
     def test_upstream_urls_reverse_the_mapping(self):
         k = bump.upstream_urls(KERNEL, "7.3.7_p3")
         self.assertEqual(k, [
