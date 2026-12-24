@@ -462,11 +462,29 @@ class HealthChecks(OverlayCase):
             self.assertEqual(eb.read_text().replace(f'V3_REPO="{bump.GENERIC_REPO}"', f'V3_REPO="{bump.V3_REPO}"'),
                              (ROOT / cp / eb.name).read_text().replace(f'V3_REPO="{bump.GENERIC_REPO}"', f'V3_REPO="{bump.V3_REPO}"'), cp)
 
+    def test_v3_file_gone_manifest_uses_the_generic_hashes(self):
+        pv, mirror = self.v3_gone()
+        self.run_main(mirror)
+        for cp in (KERNEL, NVIDIA):
+            pn = cp.split("/")[1]
+            dist = {f[1]: f[2:] for f in (l.split() for l in (self.tmp / cp / "Manifest").read_text().splitlines())
+                    if f[0] == "DIST" and f[1].startswith(f"{pn}-{pv}-")}
+            v3 = [n for n in dist if n.endswith("-x86-64-v3.tar.zst")]
+            self.assertTrue(v3, cp)
+            for n in v3:
+                self.assertEqual(dist[n], dist[n.replace("-x86-64-v3.tar.zst", "-x86-64.tar.zst")], n)
+            # Nothing else in the Manifest changed
+            orig = (ROOT / cp / "Manifest").read_text().splitlines()
+            new = (self.tmp / cp / "Manifest").read_text().splitlines()
+            self.assertEqual([l for l in new if "-x86-64-v3.tar.zst" not in l],
+                             [l for l in orig if "-x86-64-v3.tar.zst" not in l], cp)
+
     def test_v3_file_gone_dry_run_changes_nothing(self):
         pv, mirror = self.v3_gone()
         self.assertEqual(self.run_main(mirror, "--dry-run"), [])
         for cp in (KERNEL, NVIDIA):
             self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1]), bump.V3_REPO, cp)
+            self.assertEqual((self.tmp / cp / "Manifest").read_text(), (ROOT / cp / "Manifest").read_text(), cp)
 
     def test_v3_and_generic_files_gone_is_still_a_problem(self):
         pv, mirror = self.v3_gone()

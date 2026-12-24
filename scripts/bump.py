@@ -279,6 +279,30 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         update_nvidia_versions(target if not dry else src, repo, upstream, dry)
     return pv
 
+# After a v3_gone_fallback switch, each USE=x86-64-v3 distfile of version pv
+# is the generic file itself: give its Manifest entry the generic entry's size
+# and hashes. (The bump workflow keeps existing Manifest entries without
+# downloading them again, so it would keep the deleted v3 file's hashes.)
+def manifest_v3_from_generic(cp, pv):
+    pn = cp.split("/")[1]
+    manifest = ROOT / cp / "Manifest"
+    lines = manifest.read_text().splitlines()
+    generic = {}
+    for line in lines:
+        f = line.split()
+        if f[0] == "DIST" and f[1].startswith(f"{pn}-{pv}-") and f[1].endswith("-x86-64.tar.zst"):
+            generic[f[1][:-len("-x86-64.tar.zst")] + "-x86-64-v3.tar.zst"] = f[2:]
+    out, done = [], set()
+    for line in lines:
+        f = line.split()
+        if f[0] == "DIST" and f[1] in generic:
+            line = " ".join(["DIST", f[1], *generic[f[1]]])
+            done.add(f[1])
+        out.append(line)
+    if done != set(generic) or not generic:
+        raise SystemExit(f"bump.py: {cp} Manifest: no matching x86-64-v3 entries for {pv}")
+    manifest.write_text("\n".join(out) + "\n")
+
 # Switch the newest kernel or NVIDIA ebuild to the generic build when
 # CachyOS deleted its x86-64-v3 kernel file: the x86-64-v3 repository moved on
 # to a release the generic one doesn't have yet, so the overlay's newest
@@ -305,6 +329,7 @@ def v3_gone_fallback(cp, pv, dry):
              f"`USE=x86-64-v3` installs the generic build")
     if not dry:
         set_v3_repo(eb, GENERIC_REPO)
+        manifest_v3_from_generic(cp, pv)
     return True
 
 # Report a package whose newest ebuild can't be downloaded: Portage picks the
