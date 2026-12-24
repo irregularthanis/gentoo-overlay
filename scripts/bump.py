@@ -111,8 +111,10 @@ def upstream_urls(cp, pv, v3_repo=V3_REPO):
     name, repo, _ = PACKAGES[cp]
     base, rel = pv.rsplit("_p", 1)
     if cp.startswith("sys-boot/"):
-        a, b, c = base.split(".")
-        ver = f"{a}.{b}_{c}-{rel}"
+        # sdboot_pv turned the "_" into a ".": the last dot is the "_"
+        # (262.3.1 -> 262.3_1, 263.1 -> 263_1)
+        head, tail = base.rsplit(".", 1)
+        ver = f"{head}_{tail}-{rel}"
     else:
         ver = f"{base}-{rel}"
     arch = "any" if cp.startswith("app-crypt/") else "x86_64"
@@ -277,15 +279,69 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         update_nvidia_versions(target if not dry else src, repo, upstream, dry)
     return pv
 
+# After a v3_gone_fallback switch, each USE=x86-64-v3 distfile of version pv
+# is the generic file itself: give its Manifest entry the generic entry's size
+# and hashes. (The bump workflow keeps existing Manifest entries without
+# downloading them again, so it would keep the deleted v3 file's hashes.)
+def manifest_v3_from_generic(cp, pv):
+    pn = cp.split("/")[1]
+    manifest = ROOT / cp / "Manifest"
+    lines = manifest.read_text().splitlines()
+    generic = {}
+    for line in lines:
+        f = line.split()
+        if f[0] == "DIST" and f[1].startswith(f"{pn}-{pv}-") and f[1].endswith("-x86-64.tar.zst"):
+            generic[f[1][:-len("-x86-64.tar.zst")] + "-x86-64-v3.tar.zst"] = f[2:]
+    out, done = [], set()
+    for line in lines:
+        f = line.split()
+        if f[0] == "DIST" and f[1] in generic:
+            line = " ".join(["DIST", f[1], *generic[f[1]]])
+            done.add(f[1])
+        out.append(line)
+    if done != set(generic) or not generic:
+        raise SystemExit(f"bump.py: {cp} Manifest: no matching x86-64-v3 entries for {pv}")
+    manifest.write_text("\n".join(out) + "\n")
+
+# Switch the newest kernel or NVIDIA ebuild to the generic build when
+# CachyOS deleted its x86-64-v3 kernel file: the x86-64-v3 repository moved on
+# to a release the generic one doesn't have yet, so the overlay's newest
+# release is gone from it for good. The same fallback bump_one uses for a
+# release the x86-64-v3 repository skipped. The decision is taken on the
+# kernel file for both packages, so the kernel and its NVIDIA modules always
+# switch together. Only when every generic file is there; otherwise
+# check_installable reports the package. Returns True when it switched (or,
+# with --dry-run, would switch) the ebuild.
+def v3_gone_fallback(cp, pv, dry):
+    if not cp.startswith(("sys-kernel/", "x11-drivers/")):
+        return False
+    pn = cp.split("/")[1]
+    eb = ROOT / cp / f"{pn}-{pv}.ebuild"
+    if not eb.exists() or ebuild_v3_repo(eb) != V3_REPO:
+        return False
+    kernel_v3 = upstream_urls("sys-kernel/cachyos-eac-kernel-bin", pv)[1]
+    if mirror_has(kernel_v3):
+        return False
+    if not all(mirror_has(u) for u in upstream_urls(cp, pv, GENERIC_REPO)):
+        return False
+    print(f"{cp}: {pv}'s x86-64-v3 kernel is gone from {V3_REPO}; USE=x86-64-v3 installs the generic build")
+    note(cp, f"{pv}'s x86-64-v3 build is gone from CachyOS's x86-64-v3 repository: "
+             f"`USE=x86-64-v3` installs the generic build")
+    if not dry:
+        set_v3_repo(eb, GENERIC_REPO)
+        manifest_v3_from_generic(cp, pv)
+    return True
+
 # Report a package whose newest ebuild can't be downloaded: Portage picks the
 # newest version, so the package can't be installed. (Pruning keeps the
 # newest ebuild even when its files are gone.)
-def check_installable(cp, pv):
+# v3_repo overrides the ebuild's V3_REPO (a --dry-run fallback, see main).
+def check_installable(cp, pv, v3_repo=None):
     pn = cp.split("/")[1]
     eb = ROOT / cp / f"{pn}-{pv}.ebuild"
     if not eb.exists():
         return   # --dry-run: the release was just found complete, but not added
-    missing = [u for u in upstream_urls(cp, pv, ebuild_v3_repo(eb)) if not mirror_has(u)]
+    missing = [u for u in upstream_urls(cp, pv, v3_repo or ebuild_v3_repo(eb)) if not mirror_has(u)]
     if missing:
         problem(f"{cp}: no installable version: the files of the newest ebuild, {pv}, "
                 f"are gone from the mirror: {' '.join(missing)}")
@@ -371,7 +427,9 @@ def main():
         # at least one ebuild.
         if do_prune:
             prune(cp, {pv, newest}, dry)
-        check_installable(cp, newest)
+        # A dry run checks the files the fallback would switch to
+        switched = v3_gone_fallback(cp, newest, dry)
+        check_installable(cp, newest, GENERIC_REPO if switched else None)
     if not dry:
         update_docs()
     if summary:

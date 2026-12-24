@@ -90,6 +90,29 @@ class VersionMapping(unittest.TestCase):
     def test_sdboot_pv(self):
         self.assertEqual(bump.sdboot_pv("262.2_1-1"), "262.2.1_p1")
 
+    def test_sdboot_two_part_version(self):
+        """systemd 263's first CachyOS build is 263_1-1: two parts, not three."""
+        self.assertEqual(bump.sdboot_pv("263_1-1"), "263.1_p1")
+        self.assertEqual(bump.upstream_urls(SDBOOT, "263.1_p1"), [
+            f"{bump.MIRROR}/x86_64/cachyos/systemd-boot-cachyos-signed-263_1-1-x86_64.pkg.tar.zst"])
+
+    def test_sdboot_mapping_round_trips(self):
+        for v in ("262.2_1-1", "262.3_1-1", "263_1-1", "263_2-3", "263.1_1-1"):
+            url = bump.upstream_urls(SDBOOT, bump.sdboot_pv(v))[0]
+            self.assertTrue(url.endswith(f"/systemd-boot-cachyos-signed-{v}-x86_64.pkg.tar.zst"), (v, url))
+
+    def test_sdboot_ebuild_agrees_with_the_mapping(self):
+        """The ebuild's own MY_PV gives the file name upstream_urls does."""
+        import subprocess
+        eb = max((ROOT / SDBOOT).glob("*.ebuild"))
+        lines = [l for l in eb.read_text().splitlines() if l.startswith(("MY_BASE=", "MY_PV="))]
+        self.assertEqual(len(lines), 2, lines)
+        for v in ("262.2_1-1", "262.3_1-1", "263_1-1", "263_2-3", "263.1_1-1"):
+            pv = bump.sdboot_pv(v)
+            out = subprocess.run(["bash", "-c", "\n".join(lines) + '\necho "$MY_PV"'],
+                                 env={"PV": pv}, capture_output=True, text=True, check=True).stdout.strip()
+            self.assertEqual(out, v, pv)
+
     def test_upstream_urls_reverse_the_mapping(self):
         k = bump.upstream_urls(KERNEL, "7.3.7_p3")
         self.assertEqual(k, [
@@ -221,8 +244,8 @@ class OverlayCase(unittest.TestCase):
     def upstream_of(self, cp, pv):
         base, rel = pv.rsplit("_p", 1)
         if cp == SDBOOT:
-            a, b, c = base.split(".")
-            return f"{a}.{b}_{c}-{rel}"
+            head, tail = base.rsplit(".", 1)
+            return f"{head}_{tail}-{rel}"
         return f"{base}-{rel}"
 
     def run_main(self, mirror, *args):
@@ -413,6 +436,73 @@ class HealthChecks(OverlayCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertIn(f"{KERNEL}: no installable version", problems[0])
         self.assertIn(gone, problems[0])
+
+    def v3_gone(self):
+        """Up to date with the generic repository, whose newest release the
+        x86-64-v3 repository deleted after moving on."""
+        pv = self.current(KERNEL)
+        for cp in (KERNEL, NVIDIA):
+            bump.set_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1], bump.V3_REPO)
+        _, later_ver = self.next_kernel()
+        repos, packages = self.v3_ahead(self.upstream_of(KERNEL, pv), later_ver)
+        present = {u for u in self.all_urls(pv) if "/cachyos-v3/" not in u}
+        return pv, Mirror(packages, present=present, repos=repos)
+
+    def v3_ahead(self, new_ver, v3_ver):
+        return {bump.V3_REPO: self.packages(v3_ver)}, self.packages(new_ver)
+
+    def test_v3_file_gone_switches_to_the_generic_build(self):
+        pv, mirror = self.v3_gone()
+        self.assertEqual(self.run_main(mirror, "--prune"), [])
+        for cp in (KERNEL, NVIDIA):
+            pn = cp.split("/")[1]
+            eb = self.tmp / cp / f"{pn}-{pv}.ebuild"
+            self.assertEqual(bump.ebuild_v3_repo(eb), bump.GENERIC_REPO, cp)
+            # Only V3_REPO changed
+            self.assertEqual(eb.read_text().replace(f'V3_REPO="{bump.GENERIC_REPO}"', f'V3_REPO="{bump.V3_REPO}"'),
+                             (ROOT / cp / eb.name).read_text().replace(f'V3_REPO="{bump.GENERIC_REPO}"', f'V3_REPO="{bump.V3_REPO}"'), cp)
+
+    def test_v3_file_gone_manifest_uses_the_generic_hashes(self):
+        pv, mirror = self.v3_gone()
+        self.run_main(mirror)
+        for cp in (KERNEL, NVIDIA):
+            pn = cp.split("/")[1]
+            dist = {f[1]: f[2:] for f in (l.split() for l in (self.tmp / cp / "Manifest").read_text().splitlines())
+                    if f[0] == "DIST" and f[1].startswith(f"{pn}-{pv}-")}
+            v3 = [n for n in dist if n.endswith("-x86-64-v3.tar.zst")]
+            self.assertTrue(v3, cp)
+            for n in v3:
+                self.assertEqual(dist[n], dist[n.replace("-x86-64-v3.tar.zst", "-x86-64.tar.zst")], n)
+            # Nothing else in the Manifest changed
+            orig = (ROOT / cp / "Manifest").read_text().splitlines()
+            new = (self.tmp / cp / "Manifest").read_text().splitlines()
+            self.assertEqual([l for l in new if "-x86-64-v3.tar.zst" not in l],
+                             [l for l in orig if "-x86-64-v3.tar.zst" not in l], cp)
+
+    def test_v3_file_gone_dry_run_changes_nothing(self):
+        pv, mirror = self.v3_gone()
+        self.assertEqual(self.run_main(mirror, "--dry-run"), [])
+        for cp in (KERNEL, NVIDIA):
+            self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1]), bump.V3_REPO, cp)
+            self.assertEqual((self.tmp / cp / "Manifest").read_text(), (ROOT / cp / "Manifest").read_text(), cp)
+
+    def test_v3_and_generic_files_gone_is_still_a_problem(self):
+        pv, mirror = self.v3_gone()
+        gone = bump.upstream_urls(KERNEL, pv)[0]
+        mirror.present.discard(gone)
+        problems = self.run_main(mirror)
+        self.assertTrue(any(f"{KERNEL}: no installable version" in p and gone in p for p in problems), problems)
+        # Nothing to fall back to: the kernel keeps V3_REPO
+        self.assertEqual(bump.ebuild_v3_repo(self.tmp / KERNEL / self.ebuilds(KERNEL)[-1]), bump.V3_REPO)
+
+    def test_v3_file_present_keeps_v3(self):
+        pv = self.current(KERNEL)
+        for cp in (KERNEL, NVIDIA):
+            bump.set_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1], bump.V3_REPO)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        self.assertEqual(self.run_main(mirror), [])
+        for cp in (KERNEL, NVIDIA):
+            self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1]), bump.V3_REPO, cp)
 
     def test_new_release_replacing_a_gone_one_reports_nothing(self):
         # The old release is gone, the new one is complete: the bump fixes it

@@ -50,7 +50,7 @@ emerge --depclean           # removes the previous EAC kernel
 | Package | Version | Summary |
 |---|---|---|
 | [`sys-kernel/cachyos-eac-kernel-bin`](sys-kernel/cachyos-eac-kernel-bin/README.md) | 7.3.9_p1 | CachyOS kernel signed for Easy Anti-Cheat Linux v2 |
-| [`sys-boot/systemd-boot-cachyos-signed-bin`](sys-boot/systemd-boot-cachyos-signed-bin/README.md) | 262.2.1_p1 | systemd-boot signed by CachyOS, for the EAC boot entry |
+| [`sys-boot/systemd-boot-cachyos-signed-bin`](sys-boot/systemd-boot-cachyos-signed-bin/README.md) | 263.1_p1 | systemd-boot signed by CachyOS, for the EAC boot entry |
 | [`app-crypt/cachyos-eac-signing-key`](app-crypt/cachyos-eac-signing-key/README.md) | 1_p2 | CachyOS EAC CA certificate |
 | [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.9_p1 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
 | [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.11 | `cachyos-eac`: sets up and checks the EAC boot entry |

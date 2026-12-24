@@ -5,8 +5,10 @@ EAPI=8
 
 inherit unpacker
 
-# CachyOS version 262.2_1-1 maps to 262.2.1_p1
-MY_PV="$(ver_cut 1-2)_$(ver_cut 3)-${PV##*_p}"
+# CachyOS version 262.2_1-1 maps to 262.2.1_p1, 263_1-1 to 263.1_p1: the
+# last dot before _p is the "_" (scripts/bump.py, sdboot_pv)
+MY_BASE=${PV%_p*}
+MY_PV="${MY_BASE%.*}_${MY_BASE##*.}-${PV##*_p}"
 
 DESCRIPTION="systemd-boot EFI binary signed by CachyOS for Easy Anti-Cheat Linux v2"
 HOMEPAGE="https://wiki.cachyos.org/configuration/easy_anti_cheat/"
