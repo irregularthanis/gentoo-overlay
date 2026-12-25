@@ -36,6 +36,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: xfce4-settings-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   scripts:
     name: Scripts and tool tests

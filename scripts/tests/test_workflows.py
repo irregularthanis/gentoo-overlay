@@ -39,6 +39,38 @@ def uses_bash_pipefail(text):
     return re.search(r"^\s*defaults:\n\s*run:\n\s*shell: bash\s*$", text, re.M) is not None
 
 
+BASH_DEFAULT = r"defaults:\n\s*run:\n\s*shell: bash\s*$"
+
+
+def jobs(text):
+    """The workflow's jobs, as {name: (first line number, last line number, text)}."""
+    lines = text.splitlines()
+    start = next(i for i, l in enumerate(lines) if l == "jobs:") + 1
+    found, name, first = {}, None, None
+    for i in range(start, len(lines) + 1):
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", lines[i]) if i < len(lines) else None
+        if (m or i == len(lines) or (lines[i] and not lines[i].startswith(" "))) and name:
+            found[name] = (first + 1, i, "\n".join(lines[first:i]))
+            name = None
+        if m:
+            name, first = m.group(1), i
+        if i < len(lines) and lines[i] and not lines[i].startswith(" "):
+            break
+    return found
+
+
+def bash_steps_exempt(text, line):
+    """Whether the step at `line` runs with `shell: bash` (which adds pipefail):
+    set for the whole workflow, or for the job the step belongs to."""
+    top = text.split("\njobs:\n", 1)[0]
+    if re.search(r"^" + BASH_DEFAULT, top, re.M):
+        return True
+    for first, last, body in jobs(text).values():
+        if first <= line <= last:
+            return re.search(r"^    " + BASH_DEFAULT, body, re.M) is not None
+    return False
+
+
 class TestWorkflows(unittest.TestCase):
     def test_found_workflows(self):
         self.assertTrue(WORKFLOWS)
@@ -47,9 +79,11 @@ class TestWorkflows(unittest.TestCase):
         """A step that pipes a command into another and records `$?` must set pipefail."""
         for path in WORKFLOWS:
             text = path.read_text()
-            if uses_bash_pipefail(text):
-                continue
             for line, block in run_blocks(text):
+                # Exempt per job: one job's `shell: bash` default doesn't
+                # cover the workflow's other jobs
+                if bash_steps_exempt(text, line):
+                    continue
                 piped = re.search(r"\|\s*tee\b[^\n]*\|\|\s*rc=\$\?", block, re.S)
                 with self.subTest(workflow=path.name, line=line):
                     if piped:
@@ -125,6 +159,52 @@ class TestWorkflows(unittest.TestCase):
             for check in self.REQUIRED_CHECKS:
                 with self.subTest(workflow=path.name, check=check):
                     self.assertIn(check, names)
+
+    def test_pipefail_exemption_is_per_job(self):
+        """A job's `shell: bash` default exempts only that job's steps."""
+        text = ("on: push\njobs:\n  a:\n    defaults:\n      run:\n        shell: bash\n    steps:\n"
+                "      - run: |\n          x | tee l || rc=$?\n"
+                "  b:\n    steps:\n      - run: |\n          y | tee l || rc=$?\n")
+        exempt = {line: bash_steps_exempt(text, line) for line, _ in run_blocks(text)}
+        self.assertEqual(exempt, {9: True, 13: False})
+        self.assertTrue(bash_steps_exempt("defaults:\n  run:\n    shell: bash\n" + text, 16))
+
+    def test_ci_workflows_cancel_superseded_runs(self):
+        """Each CI workflow has a concurrency group per branch that cancels an
+        older run, so repeated pushes don't run full builds side by side."""
+        cis = [p for p in WORKFLOWS if p.name.endswith("-ci.yml")]
+        for path in cis:
+            if path.name == "workflows-ci.yml":
+                continue
+            with self.subTest(workflow=path.name):
+                text = path.read_text()
+                self.assertRegex(text, r"(?m)^concurrency:\n  group: [^\n]*\$\{\{ github\.ref \}\}\n  cancel-in-progress: true$")
+
+    def test_heavy_ci_jobs_have_a_timeout(self):
+        """Jobs that only run on pull requests and by hand (builds, installs,
+        boot tests) set timeout-minutes instead of GitHub's six hours."""
+        for path in WORKFLOWS:
+            if not path.name.endswith("-ci.yml"):
+                continue
+            for name, (_, _, body) in jobs(path.read_text()).items():
+                if "if: github.event_name != 'push'" in body:
+                    with self.subTest(workflow=path.name, job=name):
+                        self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$")
+
+    def test_ci_builds_print_their_output(self):
+        """Every test script that sets up Portage for CI builds with
+        --quiet-build=n, so a long compile shows its progress in the job log.
+        emerge forces quiet builds with --jobs, so none sets it there."""
+        scripts = [p for p in sorted((ROOT / "scripts" / "tests").glob("test_*.sh"))
+                   if "EMERGE_DEFAULT_OPTS" in p.read_text()]
+        self.assertEqual(len(scripts), 4, [p.name for p in scripts])
+        for path in scripts:
+            opts = re.findall(r'^\s*EMERGE_DEFAULT_OPTS="(.*)"$', path.read_text(), re.M)
+            with self.subTest(script=path.name):
+                self.assertEqual(len(opts), 1)
+                self.assertIn("--quiet-build=n", opts[0].split())
+                self.assertNotIn("--quiet-build=y", opts[0].split())
+                self.assertNotRegex(opts[0], r"--jobs|(^|\s)-j")
 
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"

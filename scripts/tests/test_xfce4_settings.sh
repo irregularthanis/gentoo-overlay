@@ -75,7 +75,9 @@ phase_setup() {
 	# Containers can't use Portage's sandboxes. Dependencies come prebuilt from
 	# Gentoo's binary package server.
 	FEATURES="\${FEATURES} -sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox getbinpkg"
-	EMERGE_DEFAULT_OPTS="--color=n --quiet-build=y"
+	# Every build prints its output to the job log, so a long compile shows
+	# its progress instead of minutes of silence
+	EMERGE_DEFAULT_OPTS="--color=n --quiet-build=n"
 	PORT_LOGDIR="$LOGDIR"
 	EMERGE_WARNING_DELAY=0
 	MAKEOPTS="-j$(nproc)"

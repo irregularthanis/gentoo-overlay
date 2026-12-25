@@ -16,13 +16,13 @@
 
 These tests open the xfce4-settings display dialog on virtual displays and use it the way a user does: they select outputs, choose items in combo boxes, press Apply and "Keep this configuration", drag outputs in the layout preview, and connect a new output. Results come from `xrandr` (X11) or `wlr-randr` (Wayland) and from the dialog's own widgets.
 
-The patch under test adds a per-output **Mirror of:** row to the display dialog. It also changes `xfsettingsd`, the settings daemon, for outputs connected while "mirror" is chosen for new displays. It was written for [xfce4-settings#241](https://gitlab.xfce.org/xfce/xfce4-settings/-/work_items/241), mirroring two of three displays, and first proposed as [!233](https://gitlab.xfce.org/xfce/xfce4-settings/-/merge_requests/233). The version tested here follows the review of !233. The patch is [`xfce4-settings-4.20.5-display-settings-mirror-of.patch`](../../../xfce-base/xfce4-settings/files/xfce4-settings-4.20.5-display-settings-mirror-of.patch), against 4.20.5.
+The patch under test adds a per-output **Mirror of:** row to the display dialog. It also changes `xfsettingsd`, the settings daemon, for outputs connected while "mirror" is chosen for new displays. It was written for [xfce4-settings#241](https://gitlab.xfce.org/xfce/xfce4-settings/-/work_items/241), mirroring two of three displays, and first proposed as [!233](https://gitlab.xfce.org/xfce/xfce4-settings/-/merge_requests/233). The version tested here follows the review of !233. The patch is `xfce4-settings-<version>-display-settings-mirror-of.patch` in [the package's `files/`](../../../xfce-base/xfce4-settings/files/), against the release the ebuild packages; [`ci.sh`](ci.sh) reads that version from the ebuild.
 
 Every case runs against two builds of the same release:
 
 | Build | What |
 |---|---|
-| `stock` | the xfce4-settings 4.20.5 release tarball from archive.xfce.org, unchanged |
+| `stock` | the xfce4-settings release tarball of the ebuild's version from archive.xfce.org, unchanged |
 | `patched` | the same tarball plus the patch |
 
 Stock is the baseline. Where both builds behave the same, the patch changed nothing there. Where stock fails a check, the patch fixes something.
@@ -208,7 +208,7 @@ From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/acti
 - **The `xfsettingsd` change on Wayland.** labwc's headless outputs can't be connected at runtime, so that path is compiled but not run.
 - **Real hotplug with EDIDs.** The dummy outputs have no EDID. The fourth output connects through a mode set, as described in [How the tests work](#how-the-tests-work).
 - **Restore on a session's first Apply.** A fresh profile has no saved configuration, so "Restore the previous configuration" changes nothing, on stock too. X9 starts from a kept configuration.
-- **Upstream master.** The patch is against 4.20.5. These tests build release tarballs, not git checkouts.
+- **Upstream master.** The patch is against the release the ebuild packages. These tests build release tarballs, not git checkouts.
 
 ## Running the tests
 
