@@ -108,12 +108,16 @@ jobs:
             echo "No kernel or systemd-boot package downloaded; nothing to check"
           fi
 
+      # When bump.py found problems these may fail too; the draft pull request
+      # is still opened, and the run fails at the end
       - name: Script tests
         if: steps.changes.outputs.changed == 'true'
+        continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}
         run: python3 -m unittest discover -s scripts/tests -p test_bump.py
 
       - name: pkgcheck (EAC packages but NVIDIA)
         if: steps.changes.outputs.changed == 'true'
+        continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}
         uses: pkgcore/pkgcheck-action@v1
         with:
           args: app-admin/cachyos-eac-tools app-crypt/cachyos-eac-signing-key sys-boot/systemd-boot-cachyos-signed-bin sys-kernel/cachyos-eac-kernel-bin
@@ -125,6 +129,7 @@ jobs:
       # check still applies.
       - name: pkgcheck (NVIDIA, without dependency availability checks)
         if: steps.changes.outputs.changed == 'true'
+        continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}
         uses: pkgcore/pkgcheck-action@v1
         with:
           args: -k=-NonsolvableDepsInDev,-NonsolvableDepsInStable,-NonexistentDeps x11-drivers/cachyos-eac-nvidia-bin
@@ -136,9 +141,21 @@ jobs:
           news=$(grep -E 'new version|no longer on the mirror' "$RUNNER_TEMP/bump.log" || true)
           title=$(grep -oE 'new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | sort -uV | tail -n1)
           {
-            echo "title=Bump to CachyOS ${title:-package updates}"
+            if [ -n "$title" ]; then
+              echo "title=Bump to CachyOS $title"
+            else
+              echo "title=CachyOS EAC: follow changes on the mirror"
+            fi
             echo "body<<EOF"
-            echo "New CachyOS EAC packages are complete on the mirror."
+            if [ "${{ steps.bump.outputs.problems }}" = true ]; then
+              echo "**Draft: needs attention before merging** (see the problems below)."
+              echo
+            fi
+            if [ -n "$news" ]; then
+              echo "New CachyOS EAC packages are complete on the mirror."
+            else
+              echo "No new release: the changes follow files CachyOS removed from the mirror (see the notes in the table)."
+            fi
             echo
             cat "$RUNNER_TEMP/summary.md"
             echo
@@ -152,7 +169,11 @@ jobs:
             echo
             echo "</details>"
             echo
-            echo "Passed before this pull request was opened: Manifests generated from the downloaded files, kernel and systemd-boot signatures (CachyOS EAC CA only, CA fingerprint pinned), pkgcheck and the script tests."
+            if [ "${{ steps.bump.outputs.problems }}" = true ]; then
+              echo "Before this pull request was opened: Manifests generated from the downloaded files and kernel and systemd-boot signatures checked (CachyOS EAC CA only, CA fingerprint pinned). pkgcheck and the script tests ran but were allowed to fail because of the problems above; see the run."
+            else
+              echo "Passed before this pull request was opened: Manifests generated from the downloaded files, kernel and systemd-boot signatures (CachyOS EAC CA only, CA fingerprint pinned), pkgcheck and the script tests."
+            fi
             echo
             echo "Before merging: install it on a test machine and run \`cachyos-eac status\` in the EAC boot."
             echo "EOF"
@@ -168,6 +189,7 @@ jobs:
           commit-message: ${{ steps.text.outputs.title }}
           title: ${{ steps.text.outputs.title }}
           body: ${{ steps.text.outputs.body }}
+          draft: ${{ steps.bump.outputs.problems == 'true' }}
 
       # GitHub doesn't start workflows for pull requests opened with the
       # workflow's own token, but it does allow starting one by hand. CI then

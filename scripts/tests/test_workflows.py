@@ -66,6 +66,24 @@ class TestWorkflows(unittest.TestCase):
                 self.assertEqual(len(blocks), 1, "one script step that records its status")
                 self.assertIn("set -o pipefail", blocks[0])
 
+    def test_bump_workflows_open_a_draft_on_problems(self):
+        """Exit status 3 opens a draft pull request: the pull request step sets
+        draft on problems, and the unit test and pkgcheck steps are allowed to
+        fail then, so the draft is still opened."""
+        bumps = [p for p in WORKFLOWS if p.name.endswith("-bump.yml")]
+        self.assertTrue(bumps)
+        for path in bumps:
+            steps = re.split(r"\n      - ", path.read_text())
+            with self.subTest(workflow=path.name, step="pull request"):
+                pr = [s for s in steps if "peter-evans/create-pull-request" in s]
+                self.assertEqual(len(pr), 1)
+                self.assertIn("draft: ${{ steps.bump.outputs.problems == 'true' }}", pr[0])
+            checks = [s for s in steps if "pkgcore/pkgcheck-action" in s or "python3 -m unittest" in s]
+            self.assertTrue(checks, path.name)
+            for step in checks:
+                with self.subTest(workflow=path.name, step=step.splitlines()[0]):
+                    self.assertIn("continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}", step)
+
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"
         self.assertEqual(run_blocks(text), [(5, "          echo 1\n\n          echo 2"), (10, "          echo 3")])

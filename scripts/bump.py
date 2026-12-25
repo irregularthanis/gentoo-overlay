@@ -41,6 +41,8 @@ def kernel_pv(v):           # 7.3.7-2 -> 7.3.7_p2
     pkgver, rel = v.rsplit("-", 1)
     return f"{pkgver}_p{rel}"
 
+SDBOOT_VERSION = re.compile(r"\d+(?:\.\d+)*_\d+-\d+")
+
 def sdboot_pv(v):           # 262.2_1-1 -> 262.2.1_p1
     pkgver, rel = v.rsplit("-", 1)
     return f"{pkgver.replace('_', '.')}_p{rel}"
@@ -61,7 +63,8 @@ NVIDIA_VARIANTS = {
 
 # Repository of the x86-64-v3 kernel and NVIDIA builds. The kernel and NVIDIA
 # ebuilds carry it as V3_REPO; for a release the x86-64-v3 repository skipped
-# it is GENERIC_REPO instead (see bump_one).
+# (see bump_one), or deleted later (see v3_gone_fallback), it is GENERIC_REPO
+# instead.
 V3_REPO = "x86_64_v3/cachyos-v3"
 GENERIC_REPO = "x86_64/cachyos"
 
@@ -239,6 +242,13 @@ def bump_one(cp, name, repo, upstream, pv, dry):
     pn = cp.split("/")[1]
     target = ROOT / cp / f"{pn}-{pv}.ebuild"
     existing = ebuild_versions(cp)
+    # systemd-boot versions map back to CachyOS's only in the form
+    # <systemd version>_<n>-<release> (sdboot_pv, upstream_urls and the
+    # ebuild's MY_PV all assume it)
+    if cp.startswith("sys-boot/") and not SDBOOT_VERSION.fullmatch(upstream):
+        problem(f"{cp}: CachyOS version {upstream} isn't of the form <systemd version>_<n>-<release>, "
+                f"which the ebuild's version is mapped from; map it by hand")
+        return existing[-1]
     if target.exists():
         print(f"{cp}: {pv} up to date")
         if cp.startswith("x11-drivers/"):
@@ -308,21 +318,31 @@ def manifest_v3_from_generic(cp, pv):
 # to a release the generic one doesn't have yet, so the overlay's newest
 # release is gone from it for good. The same fallback bump_one uses for a
 # release the x86-64-v3 repository skipped. The decision is taken on the
-# kernel file for both packages, so the kernel and its NVIDIA modules always
-# switch together. Only when every generic file is there; otherwise
-# check_installable reports the package. Returns True when it switched (or,
-# with --dry-run, would switch) the ebuild.
+# kernel file for both packages, and only when every generic file of both
+# (those that have an ebuild of this version) is there, so the kernel and its
+# NVIDIA modules always switch together; otherwise neither switches and
+# check_installable reports them. Returns True when it switched (or, with
+# --dry-run, would switch) the ebuild.
+FALLBACK_PACKAGES = ("sys-kernel/cachyos-eac-kernel-bin", "x11-drivers/cachyos-eac-nvidia-bin")
+
+def v3_gone(pv):
+    if mirror_has(upstream_urls(FALLBACK_PACKAGES[0], pv)[1]):
+        return False
+    for cp in FALLBACK_PACKAGES:
+        pn = cp.split("/")[1]
+        if (ROOT / cp / f"{pn}-{pv}.ebuild").exists() and \
+                not all(mirror_has(u) for u in upstream_urls(cp, pv, GENERIC_REPO)):
+            return False
+    return True
+
 def v3_gone_fallback(cp, pv, dry):
-    if not cp.startswith(("sys-kernel/", "x11-drivers/")):
+    if cp not in FALLBACK_PACKAGES:
         return False
     pn = cp.split("/")[1]
     eb = ROOT / cp / f"{pn}-{pv}.ebuild"
     if not eb.exists() or ebuild_v3_repo(eb) != V3_REPO:
         return False
-    kernel_v3 = upstream_urls("sys-kernel/cachyos-eac-kernel-bin", pv)[1]
-    if mirror_has(kernel_v3):
-        return False
-    if not all(mirror_has(u) for u in upstream_urls(cp, pv, GENERIC_REPO)):
+    if not v3_gone(pv):
         return False
     print(f"{cp}: {pv}'s x86-64-v3 kernel is gone from {V3_REPO}; USE=x86-64-v3 installs the generic build")
     note(cp, f"{pv}'s x86-64-v3 build is gone from CachyOS's x86-64-v3 repository: "

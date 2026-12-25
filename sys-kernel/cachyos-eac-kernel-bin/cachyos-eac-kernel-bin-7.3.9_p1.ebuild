@@ -10,8 +10,9 @@ MY_PV="${PV%_p*}-${PV##*_p}"
 KV="${MY_PV}-cachyos-eac"
 MIRROR="https://mirror.cachyos.org/repo"
 # Repository of the USE=x86-64-v3 build. Set to x86_64/cachyos by
-# scripts/bump.py for releases CachyOS's x86-64-v3 repository skipped, so
-# that USE flag then installs the generic build of this version.
+# scripts/bump.py for releases CachyOS's x86-64-v3 repository skipped or
+# later deleted, so that USE flag then installs the generic build of this
+# version.
 V3_REPO="x86_64/cachyos"
 
 DESCRIPTION="CachyOS kernel signed for Easy Anti-Cheat Linux v2 (unmodified binary)"
@@ -57,7 +58,8 @@ pkg_postinst() {
 	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
 
 	if use x86-64-v3 && [[ ${V3_REPO} != x86_64_v3/* ]]; then
-		elog "CachyOS has no x86-64-v3 build of ${MY_PV}, so the generic build was"
+		elog "CachyOS's x86-64-v3 repository has no build of ${MY_PV} (it skipped it,"
+		elog "or deleted it after moving on to a newer kernel), so the generic build was"
 		elog "installed. It runs on every x86-64 CPU; the next release with an"
 		elog "x86-64-v3 build switches back."
 	fi
