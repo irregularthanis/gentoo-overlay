@@ -191,6 +191,21 @@ class TestWorkflows(unittest.TestCase):
                     with self.subTest(workflow=path.name, job=name):
                         self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$")
 
+    def test_ci_builds_print_their_output(self):
+        """Every test script that sets up Portage for CI builds with
+        --quiet-build=n, so a long compile shows its progress in the job log.
+        emerge forces quiet builds with --jobs, so none sets it there."""
+        scripts = [p for p in sorted((ROOT / "scripts" / "tests").glob("test_*.sh"))
+                   if "EMERGE_DEFAULT_OPTS" in p.read_text()]
+        self.assertEqual(len(scripts), 4, [p.name for p in scripts])
+        for path in scripts:
+            opts = re.findall(r'^\s*EMERGE_DEFAULT_OPTS="(.*)"$', path.read_text(), re.M)
+            with self.subTest(script=path.name):
+                self.assertEqual(len(opts), 1)
+                self.assertIn("--quiet-build=n", opts[0].split())
+                self.assertNotIn("--quiet-build=y", opts[0].split())
+                self.assertNotRegex(opts[0], r"--jobs|(^|\s)-j")
+
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"
         self.assertEqual(run_blocks(text), [(5, "          echo 1\n\n          echo 2"), (10, "          echo 3")])

@@ -116,7 +116,7 @@ Exit status 3 means "needs attention". The workflow then opens a **draft** pull 
 
 | Phase | What it does |
 |---|---|
-| `setup` | repos.conf for the overlay, `~amd64` from it, no sandboxes, `getbinpkg`, `PORT_LOGDIR`, and whatever the build needs that Gentoo's ebuild forgets (xfce4-settings needs `dev-util/glib-utils`) |
+| `setup` | repos.conf for the overlay, `~amd64` from it, no sandboxes, `getbinpkg`, `--quiet-build=n` (every compile line goes to the job log, so a long build shows progress; no `--jobs`, which would force quiet builds), `PORT_LOGDIR`, and whatever the build needs that Gentoo's ebuild forgets (xfce4-settings needs `dev-util/glib-utils`) |
 | `drift` | Gentoo's ebuild minus `KEYWORDS`, against the overlay's minus `KEYWORDS` and the `# Overlay:` block; `files/` copies compared with `cmp`. Runs anywhere with Gentoo's repository (`GENTOO=…`) |
 | `resolve` | `emerge --pretend` picks `<package>-<pvr>::irregularthanis` |
 | `build` / `install` | `emerge --oneshot`; the build log shows `Applying <patch>` |
