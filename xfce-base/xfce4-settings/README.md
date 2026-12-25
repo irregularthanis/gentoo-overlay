@@ -101,7 +101,7 @@ A [daily workflow](../../.github/workflows/xfce4-settings-bump.yml) runs [`scrip
 
 Each pull request also updates the version in the [package table](../../README.md#packages), the "Current version" line above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/xfce4-settings-ci.yml) on the pull request, which builds it. Nothing is merged automatically.
 
-To run it by hand: `scripts/xfce4_settings_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis xfce-base/xfce4-settings`.
+To run it by hand: `scripts/xfce4_settings_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then regenerate the Manifest and this package's metadata cache entries as in [AGENTS.md, step 7](../../AGENTS.md#7-manifest-and-metadata-cache). Run plainly, `egencache` regenerates the synced copy in `/var/db/repos/irregularthanis` on a machine with the overlay enabled, not your checkout.
 
 Between Gentoo stabilizing a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's version, mask Gentoo's:
 
@@ -135,7 +135,7 @@ The package's [CI](../../.github/workflows/xfce4-settings-ci.yml) runs when the 
 - pkgcheck.
 - `scripts/tests/test_xfce4_settings.sh`, in Gentoo's stage3 container, on pull requests and manual runs. It checks that the ebuild is still Gentoo's apart from the two changes above, that `emerge` picks it over Gentoo's version, that the patch applies and the package builds, that the installed dialog has the **Mirror of:** row in its own row of the settings grid and no **Mirror displays** checkbox, and that the installed `xfsettingsd` has the new-display mirroring.
 
-- The UI tests, on pull requests and manual runs: the dialog on virtual displays, Xorg's dummy driver with three or four outputs and labwc's headless backend with three, driven through the accessibility bus and dragged in its layout. The cases cover mirroring two or three displays, stopping, restoring, dragging mirrored groups, restarting `xfsettingsd`, new displays with "Mirror" and "Extend", and the quick-setup popup, each against stock 4.20.5 and the patched build. See [the cases](../../scripts/tests/xfce4-settings-ui/README.md).
+- The UI tests, on pull requests and manual runs: the dialog on virtual displays, Xorg's dummy driver with three or four outputs and labwc's headless backend with three, driven through the accessibility bus and dragged in its layout. The cases cover mirroring two or three displays, stopping, restoring, dragging mirrored groups, restarting `xfsettingsd`, new displays with "Mirror" and "Extend", and the quick-setup popup, each against the stock release and the patched build. See [the cases](../../scripts/tests/xfce4-settings-ui/README.md).
 
 Details: [scripts/tests/README.md](../../scripts/tests/README.md#xfce4-settings).
 

@@ -25,7 +25,7 @@ Instructions for agents and contributors changing this repository. The [README](
 - **Required checks.** The rules for `main` require `Scripts and tool tests` and `pkgcheck`. [Repository CI](.github/workflows/repo-ci.yml) reports both on every pull request, whatever it changes, so a pull request that only touches repository-wide files can be merged too. The package groups' CI workflows report the same two names, plus their builds, when their files change.
 - **Commit identity:** `irregularthanis <343663069+irregularthanis@users.noreply.github.com>`. No AI attribution lines (`Co-Authored-By`, "Generated with …") in commits or pull requests.
 - **Every package is keyworded `~amd64`.** Users accept it with `*/*::irregularthanis ~amd64`.
-- **Docs start with a linked table of contents** before the first `##` heading, and every link must resolve.
+- **Docs start with a linked table of contents**: a list before the first `##` heading, or a `## Contents` section as the first one. Every link must resolve.
 - **Tests: add, never replace.** Extend coverage with new cases; don't change what an existing test asserts to make a change pass. A bug fix comes with the test that would have caught it.
 - **Heavy work runs on CI.** Builds of large packages (kernels, Qt) run in the workflows' stage3 containers, not on a workstation.
 - **Ask the owner first** before filing bugs with Gentoo or upstream.
@@ -46,7 +46,7 @@ A patched Gentoo package is Gentoo's ebuild, copied unchanged except for `KEYWOR
 
 | Package | Copy it when | What it adds |
 |---|---|---|
-| [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | Gentoo's ebuild already has a `PATCHES` list and no `files/` | The basic pattern: release tarball from `SRC_URI`, patch ported with no fuzz |
+| [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | Gentoo's ebuild has no `PATCHES` list and no `files/` | The basic pattern: release tarball from `SRC_URI`, patch ported with no fuzz. Its bump script writes the block as `PATCHES=(` and stops with a problem if Gentoo's ebuild ever gets its own list; then port the `PATCHES+=(` placement from openrgb-plugin-effects |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | Gentoo's ebuild applies patches from its own `files/` | Copies of Gentoo's `files/`, kept in sync; Gentoo's patches applied before ours when porting |
 | [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | The sources are assembled by an eclass (genpatches), are too large to unpack in Python, or every version is its own slot | Porting on a tree Portage prepares (`ebuild … prepare`), so the bump script runs in the stage3 container; follows `~amd64`; keeps several versions, one per Gentoo version still in the tree, and follows each kernel series; a compile step in CI |
 

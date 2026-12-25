@@ -1,6 +1,6 @@
 # `sys-kernel/gentoo-sources`
 
-Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is in mainline Linux, first in 7.4-rc7, and marked for the stable kernels. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's kernels automatically, series by series.
+Gentoo's kernel sources with one patch. It fixes the **amdgpu cursor stutter with two or more displays**. The fix is in mainline Linux, first in 7.4-rc7, and in the stable kernels from 7.3.10. Gentoo's gentoo-sources 7.3.10 and newer already have it, so this package is only needed for older versions. Everything else is Gentoo's ebuild unchanged, and the overlay follows Gentoo's kernels automatically, series by series.
 
 Current versions: **7.3.9-r100** (from Gentoo's `gentoo-sources-7.3.9.ebuild`).
 
@@ -36,14 +36,14 @@ The patch file is the `amdgpu_dm_ism.c` part of the upstream commit, without its
 
 The fix is in mainline Linux. Reviewed by Leo Li (AMD) and applied by Alex Deucher:
 
-| Tree | Status (checked 2026-12-18) |
+| Tree | Status (checked 2026-12-25) |
 |---|---|
 | Mainline | Merged on 2026-12-11 as [`7b7139e470ec`](https://github.com/torvalds/linux/commit/7b7139e470ec9e4d9901ba252c2e2bee22f5dbcb), in Dave Airlie's `drm-fixes-2026-12-12` pull, after 7.4-rc6. First release: 7.4-rc7, then 7.4 |
-| Stable (7.3.y) | Queued for the next 7.3.y release, not in one yet (newest: 7.3.9). The mainline commit carries `Cc: stable@vger.kernel.org` and a `Fixes:` tag. Its KUnit test didn't apply to 7.3.y, so Sasha Levin [posted the backport](https://lore.kernel.org/stable/20261215231715.13255-1-sashal@kernel.org/) without the test on 2026-12-15, with the same `amdgpu_dm_ism.c` change as this package's patch. Greg Kroah-Hartman [queued it](https://git.kernel.org/pub/scm/linux/kernel/git/stable/stable-queue.git/commit/?id=d31087a5612256cd5880fa4126f1e0903b525b55) on 2026-12-16 |
+| Stable (7.3.y) | In [7.3.10](https://github.com/gregkh/linux/commit/ccc59de77a6a), released 2026-12-19, as stable commit `ccc59de77a6a`. The mainline commit carries `Cc: stable@vger.kernel.org` and a `Fixes:` tag. Its KUnit test didn't apply to 7.3.y, so Sasha Levin [posted the backport](https://lore.kernel.org/stable/20261215231715.13255-1-sashal@kernel.org/) without the test on 2026-12-15, with the same `amdgpu_dm_ism.c` change as this package's patch. Greg Kroah-Hartman [queued it](https://git.kernel.org/pub/scm/linux/kernel/git/stable/stable-queue.git/commit/?id=d31087a5612256cd5880fa4126f1e0903b525b55) on 2026-12-16 |
 | AMD's `drm-next` (agd5f) | [`712a9f853a44`](https://gitlab.freedesktop.org/agd5f/linux/-/commit/712a9f853a44510de019e784e8ef272fabe9a46a), the commit the mainline one was cherry-picked from |
 | `amd-staging-drm-next` | `c0819c15b0e8` |
 
-Gentoo's gentoo-sources 7.3.9 doesn't have it, so this package still carries it. When a stable 7.3.y with the backport reaches Gentoo, or a 7.4 kernel does, the daily workflow finds the patch applies in reverse and records that version in the "Gentoo versions with the fix" line above.
+Gentoo's gentoo-sources 7.3.10 and newer have it, and the daily workflow recorded them in the "Gentoo versions with the fix" line above. For those, use Gentoo's kernel: it needs no patch. This package still carries the older versions Gentoo keeps (7.3.9) until Gentoo removes them.
 
 - Bug report: [drm/amd#6115](https://gitlab.freedesktop.org/drm/amd/-/issues/6115). [drm/amd#4906](https://gitlab.freedesktop.org/drm/amd/-/issues/4906) (RX 7900 XTX) likely has the same cause.
 - Review: [v2 on amd-gfx](https://lore.kernel.org/r/20261116001151.28754-1-claudioforain@gmail.com/), the version applied. [v1](https://lore.kernel.org/r/20261109230147.16302-1-claudioforain@gmail.com/) took a different approach and was dropped.
@@ -51,6 +51,8 @@ Gentoo's gentoo-sources 7.3.9 doesn't have it, so this package still carries it.
 Once a gentoo-sources version with the fix reaches Gentoo, the overlay stops adding versions of that kernel series and records it in the "Gentoo versions with the fix" line above. Its older versions stay until Gentoo removes them; the pull request that retires the last one removes this package (see [Following Gentoo](#following-gentoo)).
 
 ## Installing
+
+Only for a kernel version older than the first in "Gentoo versions with the fix" above; from that version on, Gentoo's own gentoo-sources has the fix and is the one to install. If you masked `sys-kernel/gentoo-sources::gentoo` (see [Following Gentoo](#following-gentoo)), remove that mask.
 
 With the overlay enabled and `~amd64` accepted from it (see [Enabling the overlay](../../README.md#enabling-the-overlay)):
 
@@ -85,7 +87,7 @@ The revision is part of the kernel's name: `uname -r` shows `<version>-gentoo-r1
 
 ## How it sits next to Gentoo's package
 
-The overlay has a package with the same name as Gentoo's. gentoo-sources is different from most packages in one way: every version is its own slot, with the revision included (`SLOT="7.3.8-r100"`). So the overlay's version doesn't replace Gentoo's `7.3.8`; both can be installed, in different directories under `/usr/src`.
+The overlay has a package with the same name as Gentoo's. gentoo-sources is different from most packages in one way: every version is its own slot, with the revision included (`SLOT="<version>-r100"`, e.g. `7.3.9-r100`). So the overlay's version doesn't replace Gentoo's `<version>`; both can be installed, in different directories under `/usr/src`.
 
 When you ask for `sys-kernel/gentoo-sources`, Portage installs the highest version your keywords allow. Each overlay version is one of Gentoo's versions with the revision raised by 100:
 
@@ -120,7 +122,7 @@ A version is added only if it is newer than what the overlay carries in its seri
 
 Each pull request also updates the versions in the [package table](../../README.md#packages), the "Current versions" and "Gentoo versions with the fix" lines above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/gentoo-sources-ci.yml) on the pull request. Nothing is merged automatically.
 
-To run it by hand: `scripts/gentoo_sources_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), as root on Gentoo, since a new version needs `ebuild … prepare`, then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis sys-kernel/gentoo-sources`.
+To run it by hand: `scripts/gentoo_sources_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), as root on Gentoo, since a new version needs `ebuild … prepare`, then regenerate the Manifest and this package's metadata cache entries as in [AGENTS.md, step 7](../../AGENTS.md#7-manifest-and-metadata-cache). Run plainly, `egencache` regenerates the synced copy in `/var/db/repos/irregularthanis` on a machine with the overlay enabled, not your checkout.
 
 Between Gentoo adding a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's versions, mask Gentoo's:
 

@@ -81,7 +81,7 @@ For a new version, the patch is tried the way Portage builds it: Gentoo's patche
 
 Each pull request also updates the version in the [package table](../../README.md#packages), the "Current version" line above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild and `files/` against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/openrgb-plugin-effects-ci.yml) on the pull request, which builds it. Nothing is merged automatically.
 
-To run it by hand: `scripts/openrgb_plugin_effects_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis app-misc/openrgb-plugin-effects`.
+To run it by hand: `scripts/openrgb_plugin_effects_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then regenerate the Manifest and this package's metadata cache entries as in [AGENTS.md, step 7](../../AGENTS.md#7-manifest-and-metadata-cache). Run plainly, `egencache` regenerates the synced copy in `/var/db/repos/irregularthanis` on a machine with the overlay enabled, not your checkout.
 
 Between Gentoo stabilizing a new version and that pull request being merged, Gentoo's version is the higher one, and `emerge -uDN @world` would install it without the patch. To always get the overlay's version, mask Gentoo's:
 
