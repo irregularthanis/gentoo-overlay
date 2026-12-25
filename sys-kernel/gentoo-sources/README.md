@@ -142,7 +142,7 @@ The package's [CI](../../.github/workflows/gentoo-sources-ci.yml) runs when the 
 
 Details: [scripts/tests/README.md](../../scripts/tests/README.md#gentoo-sources).
 
-How the fix was checked: ISM and DC traces while moving the cursor on the owner's desktop (RX 9070 XT, Xorg, a 240 Hz display and a rotated 60 Hz display), before and after, with static desktop power measured both ways; and the driver's ISM KUnit tests, including new ones for this case. The owner's desktop runs a kernel built from this package's 7.3.9-r100.
+How the fix was checked: ISM and DC traces while moving the cursor on the owner's desktop (RX 9070 XT, Xorg, a 240 Hz display and a rotated 60 Hz display), before and after, with static desktop power measured both ways; and the driver's ISM KUnit tests, including new ones for this case. The kernel used for that was built from this package's 7.3.9-r100.
 
 ## Changes
 

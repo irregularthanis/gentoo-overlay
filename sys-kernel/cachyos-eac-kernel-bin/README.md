@@ -333,6 +333,7 @@ Expected, all `[ OK ]` except the AMD GPU warning:
 [ OK ] CachyOS EAC CA is enrolled in db
 [ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
 [ OK ] /boot/<machine-id>/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] The EAC entry boots <version>-cachyos-eac
 [ OK ] lockdown=integrity
 [ OK ] lsm=landlock,lockdown,yama,integrity,bpf
 [ OK ] iommu.passthrough=0
@@ -546,6 +547,7 @@ A complete release still gets its pull request first, as a draft. `bump.py` exit
 - `test_cachyos_eac.sh`: the tool's command line handling, signature check and `status`, against CachyOS's real files and test certificates.
 - shellcheck and pkgcheck.
 - On pull requests, `test_install.sh` in a Gentoo container: installs the packages, checks them, removes them, runs depclean and checks that nothing is left.
+- On pull requests, `test_vm_boot.sh` (job **Boot test (VM, USE=systemd)**): boots the installed EAC entry in a virtual machine with Secure Boot and runs `cachyos-eac status` there.
 
 What each test checks and how to run them: [scripts/tests/README.md](../../scripts/tests/README.md).
 

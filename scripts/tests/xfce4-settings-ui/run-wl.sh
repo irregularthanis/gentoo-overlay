@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Wayland cases of README.md (W1-W11) against a build in /opt (patched by
+# Wayland cases of README.md (W0-W12) against a build in /opt (patched by
 # default), in labwc's headless backend. Stock has no "Mirror of": it gets W0,
 # the dialog with the three outputs, as the baseline, and the cases that don't
 # need "Mirror of" (W11, W12).

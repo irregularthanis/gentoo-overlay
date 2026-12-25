@@ -357,7 +357,7 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
 
 ### UI tests
 
-[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`. Wayland covers the same cases as X11 except drags and new displays, which labwc's headless backend can't drive.
+[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`. Wayland covers the same cases as X11 except drags and new displays, which labwc's headless backend can't drive, and case X11, which is stock only and only logged (the checkbox over a partial mirror).
 
 ## openrgb-plugin-effects
 
@@ -448,6 +448,7 @@ Offline checks of the workflow files, run by the [Workflows CI](../../.github/wo
 | Build output | Every test script that sets up Portage for CI (`test_install.sh`, `test_gentoo_sources.sh`, `test_xfce4_settings.sh`, `test_openrgb_plugin_effects.sh`) builds with `--quiet-build=n` and without `--jobs`, so a package compiled from source prints its build to the job log instead of minutes of silence |
 | Run summary | Every bump workflow copies the script's summary to the run page in a `Run summary` step with `if: always()` |
 | CachyOS bump steps | With no package to update, the package list is empty (not one space), so the Manifest, signature and cache steps are skipped; `ci-manifest.sh` refuses to run without a package (with none, `egencache` would regenerate every package's cache entries); the pull request is titled after the kernel's version, not systemd-boot's (`263_2-1` sorts above `7.3.10-1`) |
+| Scripts run as commands | Every `scripts/<name>.py` that a README or AGENTS.md tells you to run directly (not through `python3`) is executable in git |
 
 ## pkgcheck exceptions
 
