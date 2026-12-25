@@ -10,8 +10,8 @@ Checked on 2026-12-03 against CachyOS packages `linux-cachyos-eac-7.3.7-2`, `sys
 - [Boot chain and command line](#boot-chain-and-command-line)
 - [What eac-status checks](#what-eac-status-checks)
 - [Epic's key list](#epics-key-list)
-- [Verifying signatures](#verifying-signatures)
 - [Prior art](#prior-art)
+- [Verifying signatures](#verifying-signatures)
 - [Open questions](#open-questions)
 
 ## Packages and sources
@@ -50,7 +50,7 @@ The script does not check the distribution: there is no `os-release` or other di
 3. The exact CA certificate is in db.
 4. The kernel and systemd-boot carry only the CachyOS signature.
 5. The command-line options above are present, and `uname -r` ends in `-cachyos-eac`.
-6. Lockdown is `integrity`, `bpf` is an active LSM, `sig_enforce=Y`, `kexec_load_disabled=1`, BTF is present, and `CONFIG_ACPI_TABLE_UPGRADE` is unset.
+6. Lockdown is `integrity`, `bpf` is an active LSM, `sig_enforce=Y`, `kexec_load_disabled=1`, BTF is present, and `CONFIG_ACPI_TABLE_UPGRADE` is unset. (`cachyos-eac status` doesn't check `CONFIG_ACPI_TABLE_UPGRADE`.)
 7. Every IOMMU group is in DMA translation mode. AMD GPUs in identity mode only get a warning.
 8. The PCR 7 event log shows that the CachyOS EAC CA verified the boot.
 
@@ -74,6 +74,6 @@ As of 2026-12-03, Epic's published list of well-known keys does not name the Cac
 
 ## Open questions
 
-- How the Epic Games Launcher installs its anti-cheat systemd service and polkit policy outside CachyOS, Fedora and Ubuntu.
+- ~~How the Epic Games Launcher installs its anti-cheat systemd service and polkit policy outside CachyOS, Fedora and Ubuntu~~. Resolved: see the kernel README's [Requirements](README.md#requirements) and [D2. First launch](README.md#d2-first-launch).
 - Whether dracut's default module set covers every root and storage setup.
 - ~~The license for porting `eac-setup` and `eac-status`~~. Resolved: `cachyos-eac` is a new implementation under GPL-2.0, not a port.

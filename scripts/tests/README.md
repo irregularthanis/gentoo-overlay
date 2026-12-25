@@ -39,7 +39,7 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | `test_bump.py` | ✅ | ✅ |
 | `test_cachyos_eac.sh` | ✅ | |
 | `test_install.sh` (install, check, remove, depclean, check for leftovers) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
-| `test_vm_boot.sh` (the EAC entry booted in a VM under Secure Boot; `USE=systemd` build, no init system) | ✅ pull requests and manual runs | |
+| `test_vm_boot.sh` (the EAC entry booted in a VM under Secure Boot; `USE=systemd` build, no init system) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
 | shellcheck (tool, scripts, tests) | ✅ | |
 | pkgcheck (dependency checks relaxed for the NVIDIA package, see below) | ✅ | ✅ |
 | `verify_signatures.sh` on the downloaded packages | | ✅ |
@@ -181,7 +181,7 @@ The test certificates are generated for each run and deleted afterwards.
 
 ## test_install.sh
 
-Installs the packages on a real Gentoo system, checks them, removes them and checks that nothing is left. The CI job **Install and remove** runs it in Gentoo's official `gentoo/stage3` container image, one step per phase, on pull requests and manual runs. It takes about two minutes, because the dependencies come prebuilt from Gentoo's binary package server.
+Installs the packages on a real Gentoo system, checks them, removes them and checks that nothing is left. The CI job **Install and remove** runs it in Gentoo's official `gentoo/stage3` container image, one step per phase, on pull requests and manual runs. It takes about ten minutes, although the dependencies come prebuilt from Gentoo's binary package server.
 
 For each kernel build (x86-64-v3, then generic) whose files are still on CachyOS's mirror. For a release CachyOS's x86-64-v3 repository skipped, the ebuild's `V3_REPO` points `USE=x86-64-v3` at the generic file, and that is what the x86-64-v3 case installs:
 
