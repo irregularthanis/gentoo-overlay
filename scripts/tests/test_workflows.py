@@ -84,6 +84,48 @@ class TestWorkflows(unittest.TestCase):
                 with self.subTest(workflow=path.name, step=step.splitlines()[0]):
                     self.assertIn("continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}", step)
 
+    # The checks the rules for main require (repository ruleset "main")
+    REQUIRED_CHECKS = ("Scripts and tool tests", "pkgcheck")
+
+    def test_repo_ci_reports_the_required_checks_on_every_pull_request(self):
+        """Repository CI has a job for each required check and no path filter,
+        so a pull request touching only repository-wide files can be merged."""
+        text = (ROOT / ".github" / "workflows" / "repo-ci.yml").read_text()
+        names = re.findall(r"^    name: (.+)$", text, re.M)
+        for check in self.REQUIRED_CHECKS:
+            with self.subTest(check=check):
+                self.assertIn(check, names)
+        on = text.split("\non:\n", 1)[1].split("\npermissions:", 1)[0]
+        self.assertRegex(on, r"(?m)^  pull_request:\s*$")
+        self.assertNotIn("paths", on)
+        self.assertNotIn("branches", on.split("pull_request:", 1)[1])
+
+    def test_bump_workflows_start_repo_ci(self):
+        """Every bump workflow starts Repository CI on its pull request, also
+        when the package (and with it its own CI workflow) is being retired."""
+        bumps = [p for p in WORKFLOWS if p.name.endswith("-bump.yml")]
+        self.assertTrue(bumps)
+        for path in bumps:
+            with self.subTest(workflow=path.name):
+                text = path.read_text()
+                steps = re.split(r"\n      - ", text)
+                step = [s for s in steps if "gh workflow run repo-ci.yml --ref bump/" in s]
+                self.assertEqual(len(step), 1, "one step starts repo-ci.yml")
+                cond = re.search(r"^        if: (.+)$", step[0], re.M)
+                self.assertIsNotNone(cond)
+                self.assertIn("pull-request-operation", cond.group(1))
+                self.assertNotIn("outputs.package", cond.group(1))
+
+    def test_ci_workflows_report_the_required_checks(self):
+        """Each package group's CI also reports both required checks."""
+        cis = [p for p in WORKFLOWS if p.name.endswith("-ci.yml") and p.name not in ("repo-ci.yml", "workflows-ci.yml")]
+        self.assertTrue(cis)
+        for path in cis:
+            names = re.findall(r"^    name: (.+)$", path.read_text(), re.M)
+            for check in self.REQUIRED_CHECKS:
+                with self.subTest(workflow=path.name, check=check):
+                    self.assertIn(check, names)
+
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"
         self.assertEqual(run_blocks(text), [(5, "          echo 1\n\n          echo 2"), (10, "          echo 3")])

@@ -1,0 +1,86 @@
+name: Repository CI
+
+# Runs on every pull request and every push to main, whatever it changes, so
+# that every pull request reports the two checks the rules for main require
+# ("Scripts and tool tests" and "pkgcheck"). The package groups' own CI
+# workflows run only when their files change: without this one, a pull request
+# that only touches repository-wide files (README.md, AGENTS.md, the tests
+# README) or retires a package together with its CI workflow would never get
+# those checks and could not be merged.
+#
+# The jobs are quick: every script's unit tests, shellcheck on every shell
+# script, and pkgcheck on every package. Builds, installs and boot tests stay
+# in the package groups' CI.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Scripts and tool tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends patch shellcheck
+
+      # The bump scripts' tests read the README's package table, so a README
+      # change is tested here too
+      - name: Unit tests (every bump script and the workflows)
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
+
+      - name: shellcheck
+        run: |
+          shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac \
+            scripts/*.sh scripts/tests/*.sh scripts/tests/fake-efibootmgr
+
+      - name: shellcheck (xfce4-settings UI tests, warnings and errors)
+        run: shellcheck -S warning scripts/tests/xfce4-settings-ui/*.sh
+
+  pkgcheck:
+    name: pkgcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # Every package in the tree, so a package added or retired needs no
+      # change here. The NVIDIA package gets the same exceptions as in the
+      # CachyOS EAC CI; the patched Gentoo packages theirs (see
+      # scripts/tests/README.md, pkgcheck exceptions).
+      - name: List the packages
+        id: packages
+        run: |
+          all=$(find . -mindepth 3 -maxdepth 3 -name metadata.xml -not -path './.git/*' \
+            | cut -d/ -f2-3 | sort)
+          echo "packages=$(echo "$all" | grep -vx 'x11-drivers/cachyos-eac-nvidia-bin' | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          if echo "$all" | grep -qx 'x11-drivers/cachyos-eac-nvidia-bin'; then
+            echo "nvidia=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "Packages: $(echo "$all" | tr '\n' ' ')"
+
+      - name: pkgcheck (overriding Gentoo's packages allowed)
+        if: steps.packages.outputs.packages != ''
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: -k=-MasterPackageClobbered ${{ steps.packages.outputs.packages }}
+
+      - name: pkgcheck (NVIDIA, without dependency availability checks)
+        if: steps.packages.outputs.nvidia == 'true'
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: -k=-NonsolvableDepsInDev,-NonsolvableDepsInStable,-NonexistentDeps x11-drivers/cachyos-eac-nvidia-bin

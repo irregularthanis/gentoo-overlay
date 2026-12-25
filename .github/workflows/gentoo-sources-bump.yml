@@ -201,6 +201,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run gentoo-sources-ci.yml --ref bump/gentoo-sources -R "$GITHUB_REPOSITORY"
 
+      # Repository CI reports the required checks on every pull request,
+      # including one that retires the package with its CI workflow
+      - name: Run repository CI on the pull request
+        if: steps.pr.outputs.pull-request-operation == 'created' || steps.pr.outputs.pull-request-operation == 'updated'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run repo-ci.yml --ref bump/gentoo-sources -R "$GITHUB_REPOSITORY"
+
       # GitHub emails a failed scheduled run to whoever last changed the cron
       # schedule (the repository owner here), so a patch that needs porting
       # doesn't sit unnoticed behind a green run.
