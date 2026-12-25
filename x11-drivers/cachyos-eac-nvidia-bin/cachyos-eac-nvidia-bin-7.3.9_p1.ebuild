@@ -67,17 +67,46 @@ src_install() {
 	cp -a "${src}"/*.ko.zst "${ED}/lib/modules/${KV}/extramodules/" || die
 }
 
+# The kernel the EAC entry boots, if it is newer than ${KV} and still
+# installed. Rebuilding an older installed slot (a USE change or
+# emerge --emptytree with two versions installed) then keeps the entry.
+cachyos_eac_newer_entry() {
+	local entry
+	entry=$(cachyos-eac entry-version 2>/dev/null) || return 1
+	[[ -n ${entry} && ${entry} != "${KV}" && -f ${EROOT}/lib/modules/${entry}/vmlinuz ]] || return 1
+	[[ $(printf '%s\n' "${entry}" "${KV}" | sort -V | tail -n1) == "${entry}" ]] || return 1
+	echo "${entry}"
+}
+
 pkg_postinst() {
-	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
+	depmod -b "${EROOT:-/}" -a "${KV}" || ewarn "depmod failed for ${KV}"
 
 	ewarn "BETA: these NVIDIA modules have not been tested on Gentoo. Please report"
 	ewarn "results: ${HOMEPAGE}/issues"
 
-	local rc=0
+	# The EAC entry and the ESP belong to the system this runs on, not to ROOT
+	if [[ -n ${ROOT} ]]; then
+		elog "Installed into ${ROOT}: the EAC boot entry was not touched. In that"
+		elog "system, run: cachyos-eac sync ${KV}"
+		return
+	fi
+
+	local rc=0 entry
 	cachyos-eac is-set-up || rc=$?
 	case ${rc} in
-		0) cachyos-eac sync "${KV}" || ewarn "cachyos-eac sync failed" ;;
+		0)
+			if entry=$(cachyos_eac_newer_entry); then
+				elog "The EAC boot entry boots ${entry}, which is newer than ${KV}, so it"
+				elog "was kept. To boot ${KV} there instead, run: cachyos-eac sync ${KV}"
+			else
+				cachyos-eac sync "${KV}" || ewarn "cachyos-eac sync failed"
+			fi
+			;;
 		2) ewarn "Mount the ESP and run: cachyos-eac sync ${KV}" ;;
+		*)
+			elog "NVIDIA modules for ${KV} installed. To set up the EAC boot entry, follow:"
+			elog "  https://github.com/irregularthanis/gentoo-overlay/blob/main/sys-kernel/cachyos-eac-kernel-bin/README.md"
+			;;
 	esac
 }
 
@@ -90,5 +119,5 @@ pkg_postrm() {
 	[[ -d ${dir} ]] || return
 	rm -f "${dir}"/extramodules/nvidia*.ko.zst || ewarn "Removing the NVIDIA modules from ${dir}/extramodules failed"
 	rmdir "${dir}/extramodules" 2>/dev/null
-	depmod -a "${KV}" || ewarn "depmod failed for ${KV}"
+	depmod -b "${EROOT:-/}" -a "${KV}" || ewarn "depmod failed for ${KV}"
 }

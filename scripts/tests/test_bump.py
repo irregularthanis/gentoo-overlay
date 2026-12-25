@@ -155,16 +155,30 @@ has_version() { [[ ${NVIDIA_INSTALLED} == 1 ]]; }
 elog() { echo "elog: $*"; }
 ewarn() { echo "ewarn: $*"; }
 depmod() { :; }
-cachyos-eac() { echo "tool: $*"; }
+# is-set-up answers TOOL_SETUP (0 by default), entry-version prints TOOL_ENTRY
+cachyos-eac() {
+	case $1 in entry-version) echo "${TOOL_ENTRY:-}"; return ;; esac
+	echo "tool: $*"
+	[[ $1 != is-set-up ]] || return "${TOOL_SETUP:-0}"
+}
 """
 
-    def postinst(self, use, replacing="", nvidia_installed=False):
-        eb = max((ROOT / KERNEL).glob("*.ebuild"))
-        pv = eb.stem[len("cachyos-eac-kernel-bin-"):]
+    def postinst(self, use, replacing="", nvidia_installed=False, cp=KERNEL, setup=0, entry="",
+                 installed=(), root=""):
+        """installed: kernel versions (KV) with a vmlinuz under EROOT"""
+        pn = cp.split("/")[1]
+        eb = max((ROOT / cp).glob("*.ebuild"))
+        pv = eb.stem[len(pn) + 1:]
+        eroot = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, eroot)
+        for kv in installed:
+            (eroot / "lib" / "modules" / kv).mkdir(parents=True)
+            (eroot / "lib" / "modules" / kv / "vmlinuz").touch()
         script = self.STUBS + f'source "{eb}"\npkg_postinst\n'
-        env = {"PATH": "/usr/bin:/bin", "PV": pv, "P": f"cachyos-eac-kernel-bin-{pv}",
+        env = {"PATH": "/usr/bin:/bin", "PV": pv, "P": f"{pn}-{pv}",
                "USE_FLAGS": use, "REPLACING_VERSIONS": replacing.replace("PV", pv),
-               "NVIDIA_INSTALLED": "1" if nvidia_installed else "0"}
+               "NVIDIA_INSTALLED": "1" if nvidia_installed else "0",
+               "TOOL_SETUP": str(setup), "TOOL_ENTRY": entry, "ROOT": root, "EROOT": str(eroot)}
         out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True).stdout
         kv = f"{pv.rsplit('_p', 1)[0]}-{pv.rsplit('_p', 1)[1]}-cachyos-eac"
         return out, kv
@@ -191,6 +205,73 @@ cachyos-eac() { echo "tool: $*"; }
     def test_nvidia_same_version_without_its_modules_waits_for_them(self):
         out, _ = self.postinst("nvidia", "PV", nvidia_installed=False)
         self.assertNotIn("tool: sync", out)
+
+
+    def newer_kv(self, kv, step=1):
+        base, rel, _ = kv.split("-", 2)
+        major, minor, patch = base.split(".")
+        return f"{major}.{minor}.{int(patch) + step}-{rel}-cachyos-eac"
+
+    def test_not_set_up_shows_the_setup_link(self):
+        for use in ("", "nvidia"):
+            with self.subTest(use=use):
+                out, kv = self.postinst(use, setup=1)
+                self.assertNotIn("tool: sync", out)
+                self.assertNotIn("switches to", out)
+                self.assertIn("To set up the EAC boot entry, follow:", out)
+
+    def test_entry_on_a_newer_installed_kernel_is_kept(self):
+        """Rebuilding an older installed slot doesn't move the entry back."""
+        _, kv = self.postinst("")
+        newer = self.newer_kv(kv)
+        out, _ = self.postinst("", entry=newer, installed=(kv, newer))
+        self.assertNotIn("tool: sync", out)
+        self.assertIn(f"The EAC boot entry boots {newer}, which is newer than {kv}", out)
+        self.assertIn(f"cachyos-eac sync {kv}", out)
+
+    def test_entry_on_a_newer_kernel_that_is_gone_is_synced(self):
+        _, kv = self.postinst("")
+        out, _ = self.postinst("", entry=self.newer_kv(kv), installed=(kv,))
+        self.assertIn(f"tool: sync {kv}", out)
+
+    def test_entry_on_an_older_kernel_is_synced(self):
+        _, kv = self.postinst("")
+        older = self.newer_kv(kv, -1)
+        out, _ = self.postinst("", entry=older, installed=(kv, older))
+        self.assertIn(f"tool: sync {kv}", out)
+
+    def test_installing_into_root_leaves_the_entry_alone(self):
+        for use in ("", "nvidia"):
+            with self.subTest(use=use):
+                out, kv = self.postinst(use, root="/mnt/gentoo/")
+                self.assertNotIn("tool:", out)
+                self.assertIn(f"run: cachyos-eac sync {kv}", out)
+
+
+class NvidiaPostinst(KernelPostinst):
+    """The NVIDIA ebuild's pkg_postinst, with the same stubs."""
+
+    def postinst(self, *args, **kwargs):
+        return super().postinst(*args, cp=NVIDIA, **kwargs)
+
+    def test_without_nvidia_syncs(self):
+        out, kv = self.postinst("")
+        self.assertIn(f"tool: sync {kv}", out)
+
+    # The kernel-only cases don't apply to the NVIDIA ebuild
+    test_nvidia_new_version_leaves_the_sync_to_the_nvidia_package = None
+    test_nvidia_same_version_reinstall_syncs_and_asks_for_the_modules = None
+    test_nvidia_same_version_without_its_modules_waits_for_them = None
+
+    def test_not_set_up_shows_the_setup_link(self):
+        out, kv = self.postinst("", setup=1)
+        self.assertNotIn("tool: sync", out)
+        self.assertIn(f"NVIDIA modules for {kv} installed. To set up the EAC boot entry", out)
+
+    def test_esp_not_mounted_asks_to_sync(self):
+        out, kv = self.postinst("", setup=2)
+        self.assertNotIn("tool: sync", out)
+        self.assertIn(f"Mount the ESP and run: cachyos-eac sync {kv}", out)
 
 
 class RepoParsing(unittest.TestCase):
