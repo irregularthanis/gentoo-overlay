@@ -21,7 +21,7 @@ sha=$(awk -v f="$tarball" '$1 == "DIST" && $2 == f { for (i = 3; i < NF; i++) if
 [[ -n $sha ]] || { echo "no SHA512 for $tarball in the Manifest" >&2; exit 1; }
 
 dist=${DISTDIR:-$here/dist}; mkdir -p "$dist"
-[[ -f $dist/$tarball ]] || curl -fsSL -o "$dist/$tarball" "https://archive.xfce.org/src/xfce/xfce4-settings/${PV%.*}/$tarball"
+[[ -f $dist/$tarball ]] || curl -fsSL --max-time 300 --retry 2 -o "$dist/$tarball" "https://archive.xfce.org/src/xfce/xfce4-settings/${PV%.*}/$tarball"
 echo "$sha  $dist/$tarball" | sha512sum -c --quiet
 
 export IMAGE=${IMAGE:-xfce4-settings-ui:local} OPT_VOLUME=${OPT_VOLUME:-xfce4-settings-ui-opt}

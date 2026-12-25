@@ -242,7 +242,7 @@ scripts/tests/xfce4-settings-ui/run-wl.sh patched
 | `build.sh` | Builds a tarball, optionally patched, into `/opt/<build>` (in the container) |
 | `x11-session.sh`, `restart.sh` | An X11 session with three dummy outputs; a fresh one with the dialog open |
 | `wl-session.sh`, `restart-wl.sh` | The same for labwc's headless backend |
-| `run-x11.sh`, `run-wl.sh` | The cases |
+| `run-x11.sh`, `run-wl.sh` | The cases. `run-wl.sh`'s layout helpers (`pos`, `geom`, `apart`) print `missing:<output>` for an output `wlr-randr` doesn't list with a mode and position, so a check comparing two outputs fails when `wlr-randr` fails or an output is off; [`test_xfce4_settings_ui.py`](../test_xfce4_settings_ui.py) checks them against sample output, without Docker |
 | `ui.py` | Drives the dialog through AT-SPI: combo boxes, buttons, the popup's buttons, output selection, drags |
 | `layout.py` | Reads the layout from `xrandr` and reports overlapping outputs |
 | `xorg-dummy.conf` | The dummy driver with four outputs |

@@ -174,25 +174,30 @@ class TestWorkflows(unittest.TestCase):
 
     def test_ci_workflows_cancel_superseded_runs(self):
         """Each CI workflow has a concurrency group per branch that cancels an
-        older run, so repeated pushes don't run full builds side by side."""
+        older run of a pull request or manual run, so repeated pushes don't
+        run full builds side by side. Runs on main (push) are never
+        cancelled: two quick merges each get their run."""
         cis = [p for p in WORKFLOWS if p.name.endswith("-ci.yml")]
+        self.assertGreaterEqual(len(cis), 6)
         for path in cis:
-            if path.name == "workflows-ci.yml":
-                continue
             with self.subTest(workflow=path.name):
                 text = path.read_text()
-                self.assertRegex(text, r"(?m)^concurrency:\n  group: [^\n]*\$\{\{ github\.ref \}\}\n  cancel-in-progress: true$")
+                self.assertRegex(text, r"(?m)^concurrency:\n  group: [^\n]*\$\{\{ github\.ref \}\}\n"
+                                       r"  cancel-in-progress: \$\{\{ github\.event_name != 'push' \}\}$")
 
     def test_heavy_ci_jobs_have_a_timeout(self):
         """Jobs that only run on pull requests and by hand (builds, installs,
         boot tests) set timeout-minutes instead of GitHub's six hours."""
+        heavy = 0
         for path in WORKFLOWS:
             if not path.name.endswith("-ci.yml"):
                 continue
             for name, (_, _, body) in jobs(path.read_text()).items():
                 if "if: github.event_name != 'push'" in body:
+                    heavy += 1
                     with self.subTest(workflow=path.name, job=name):
                         self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$")
+        self.assertGreater(heavy, 0, "no heavy job found")
 
     def test_ci_builds_print_their_output(self):
         """Every test script that sets up Portage for CI builds with
@@ -280,6 +285,30 @@ class TestWorkflows(unittest.TestCase):
         for name in sorted(named):
             with self.subTest(script=name):
                 self.assertEqual(modes.get(f"scripts/{name}"), "100755")
+
+    def test_every_job_has_a_timeout(self):
+        """Every job of every workflow sets timeout-minutes, the light ones
+        (script tests, pkgcheck, bump jobs) too: a stalled download would
+        otherwise hold a required check for GitHub's six hours."""
+        count = 0
+        for path in WORKFLOWS:
+            for name, (_, _, body) in jobs(path.read_text()).items():
+                count += 1
+                with self.subTest(workflow=path.name, job=name):
+                    self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$")
+        self.assertGreaterEqual(count, 18)
+
+    def test_test_downloads_have_a_time_limit(self):
+        """Every curl in the scripts and their tests sets --max-time."""
+        calls = []
+        for path in sorted((ROOT / "scripts").rglob("*.sh")):
+            for n, line in enumerate(path.read_text().splitlines(), 1):
+                if re.search(r"(^|[\s;|&(!])curl\s+-", line):
+                    calls.append((path.name, n, line))
+        self.assertTrue(calls)
+        for name, n, line in calls:
+            with self.subTest(script=name, line=n):
+                self.assertIn("--max-time", line)
 
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"

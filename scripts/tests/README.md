@@ -30,7 +30,7 @@ The tests are grouped like the packages, and each group has its own CI workflow 
 
 The ebuilds themselves are checked by pkgcheck. The workflows are checked by `test_workflows.py`, in their own [Workflows CI](../../.github/workflows/workflows-ci.yml).
 
-[Repository CI](../../.github/workflows/repo-ci.yml) runs on every pull request and push to `main`, whatever it changes: every `test_*.py` (the bump scripts' unit tests and `test_workflows.py`), shellcheck on every shell script, and pkgcheck on every package with the [exceptions](#pkgcheck-exceptions) below. It reports the two checks the rules for `main` require, so a pull request that only touches repository-wide files, such as the README, whose package table the bump scripts' tests read, still gets them. The bump workflows start it on their pull requests.
+[Repository CI](../../.github/workflows/repo-ci.yml) runs on every pull request and push to `main`, whatever it changes: every `test_*.py` (the bump scripts' unit tests, `test_workflows.py` and `test_xfce4_settings_ui.py`), shellcheck on every shell script, and pkgcheck on every package with the [exceptions](#pkgcheck-exceptions) below. It reports the two checks the rules for `main` require, so a pull request that only touches repository-wide files, such as the README, whose package table the bump scripts' tests read, still gets them. The bump workflows start it on their pull requests.
 
 ## What runs where
 
@@ -53,6 +53,7 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | Check | [xfce4-settings CI](../../.github/workflows/xfce4-settings-ci.yml) (pushes and pull requests that change it) | [xfce4-settings bump](../../.github/workflows/xfce4-settings-bump.yml) (daily, before opening a pull request) |
 |---|---|---|
 | `test_xfce4_settings_bump.py` | ✅ | ✅ |
+| `test_xfce4_settings_ui.py` (the Wayland UI tests' layout helpers, offline) | ✅ | |
 | `test_xfce4_settings.sh drift` (the ebuild is Gentoo's plus the patch) | ✅ pull requests and manual runs | ✅ |
 | `test_xfce4_settings.sh` build (emerge picks it, build, installed dialog) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
 | shellcheck (`test_xfce4_settings.sh`, the UI tests' scripts) | ✅ | |
@@ -96,6 +97,7 @@ python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py -v
 scripts/tests/test_xfce4_settings.sh drift
 shellcheck scripts/tests/test_xfce4_settings.sh
 shellcheck -S warning scripts/tests/xfce4-settings-ui/*.sh
+python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_ui.py -v
 scripts/tests/xfce4-settings-ui/ci.sh x11   # Docker; also: wayland
 
 # openrgb-plugin-effects
@@ -443,7 +445,8 @@ Offline checks of the workflow files, run by the [Workflows CI](../../.github/wo
 |---|---|
 | Exit status through a pipe | GitHub runs a step without its own `shell:` as `bash -e`, with no pipefail. A step that pipes a script into `tee` and records `rc=$?` must set `set -o pipefail`, or it records `tee`'s status instead of the script's. A step is exempt when its workflow, or its own job, sets `shell: bash` (which adds pipefail); one job's default doesn't exempt the workflow's other jobs |
 | Bump workflows | Every `*-bump.yml` has one script step that records its status, and it sets pipefail, so exit status 3 opens a draft pull request and fails the run; its pull request step sets `draft` on problems, and its unit test and pkgcheck steps are allowed to fail then, so the draft is still opened |
-| CI runs | Each package group's CI and Repository CI cancel an older run of the same branch (`concurrency` per `github.ref`); every job that runs only on pull requests and by hand (builds, installs, boot tests) sets `timeout-minutes` |
+| CI runs | Each package group's CI, Repository CI and Workflows CI cancel an older run of the same branch (`concurrency` per `github.ref`) on pull requests and manual runs, never on `main`, so two quick merges each get their run; every job that runs only on pull requests and by hand (builds, installs, boot tests) sets `timeout-minutes`, and so does every other job, bump jobs included |
+| Downloads | Every `curl` in the scripts and their tests sets `--max-time` |
 | Required checks | [Repository CI](../../.github/workflows/repo-ci.yml) has a job for each check the rules for `main` require (`Scripts and tool tests`, `pkgcheck`) and runs on every pull request, with no path filter; every package group's CI reports both too; every bump workflow starts Repository CI on its pull request whenever it opens or updates it, also when the package is being retired |
 | Build output | Every test script that sets up Portage for CI (`test_install.sh`, `test_gentoo_sources.sh`, `test_xfce4_settings.sh`, `test_openrgb_plugin_effects.sh`) builds with `--quiet-build=n` and without `--jobs`, so a package compiled from source prints its build to the job log instead of minutes of silence |
 | Run summary | Every bump workflow copies the script's summary to the run page in a `Run summary` step with `if: always()` |

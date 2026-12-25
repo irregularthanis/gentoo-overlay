@@ -510,7 +510,7 @@ EOF
 )
 	mkdir -p "$WORK/pkg"
 	for u in "${urls[@]}"; do
-		if ! curl -fsSL -A irregularthanis-overlay-tests -o "$WORK/p.tar.zst" "$u" ||
+		if ! curl -fsSL --max-time 300 --retry 2 -A irregularthanis-overlay-tests -o "$WORK/p.tar.zst" "$u" ||
 		   ! tar --zstd -xf "$WORK/p.tar.zst" -C "$WORK/pkg"; then
 			nok "download $u"
 		fi
