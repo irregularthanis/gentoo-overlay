@@ -64,7 +64,7 @@ emerge --depclean           # removes the previous EAC kernel
 
 ## Maintenance
 
-Each package follows its source through a daily bump workflow. When the source changes, the workflow updates the ebuilds, regenerates the Manifests and metadata cache, runs the checks, opens a pull request and starts the package's CI on it. Nothing is merged automatically. When something needs a person, such as a patch that no longer applies or a version that can no longer be downloaded, the run fails and GitHub emails it. CI runs only when that package's files change.
+Each package follows its source through a daily bump workflow. When the source changes, the workflow updates the ebuilds, regenerates the Manifests and metadata cache, runs the checks, opens a pull request and starts the package's CI on it. Nothing is merged automatically. When something needs a person, such as a patch that no longer applies or a version that can no longer be downloaded, the run fails and GitHub emails it. A package's CI runs only when that package's files change; [Repository CI](.github/workflows/repo-ci.yml) runs the unit tests, shellcheck and pkgcheck on every pull request.
 
 | Packages | Follows | Workflows | Details |
 |---|---|---|---|

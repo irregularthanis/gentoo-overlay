@@ -30,6 +30,8 @@ The tests are grouped like the packages, and each group has its own CI workflow 
 
 The ebuilds themselves are checked by pkgcheck. The workflows are checked by `test_workflows.py`, in their own [Workflows CI](../../.github/workflows/workflows-ci.yml).
 
+[Repository CI](../../.github/workflows/repo-ci.yml) runs on every pull request and push to `main`, whatever it changes: every `test_*.py` (the bump scripts' unit tests and `test_workflows.py`), shellcheck on every shell script, and pkgcheck on every package with the [exceptions](#pkgcheck-exceptions) below. It reports the two checks the rules for `main` require, so a pull request that only touches repository-wide files, such as the README, whose package table the bump scripts' tests read, still gets them. The bump workflows start it on their pull requests.
+
 ## What runs where
 
 **CachyOS EAC packages**
@@ -433,12 +435,13 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
 
 ### test_workflows.py
 
-Offline checks of the workflow files, run by the [Workflows CI](../../.github/workflows/workflows-ci.yml) when any workflow changes.
+Offline checks of the workflow files, run by the [Workflows CI](../../.github/workflows/workflows-ci.yml) when any workflow changes, and by Repository CI on every pull request.
 
 | Area | What is checked |
 |---|---|
 | Exit status through a pipe | GitHub runs a step without its own `shell:` as `bash -e`, with no pipefail. A step that pipes a script into `tee` and records `rc=$?` must set `set -o pipefail`, or it records `tee`'s status instead of the script's. Workflows whose jobs set `shell: bash` (which adds pipefail) are exempt |
 | Bump workflows | Every `*-bump.yml` has one script step that records its status, and it sets pipefail, so exit status 3 opens a draft pull request and fails the run; its pull request step sets `draft` on problems, and its unit test and pkgcheck steps are allowed to fail then, so the draft is still opened |
+| Required checks | [Repository CI](../../.github/workflows/repo-ci.yml) has a job for each check the rules for `main` require (`Scripts and tool tests`, `pkgcheck`) and runs on every pull request, with no path filter; every package group's CI reports both too; every bump workflow starts Repository CI on its pull request whenever it opens or updates it, also when the package is being retired |
 
 ## pkgcheck exceptions
 

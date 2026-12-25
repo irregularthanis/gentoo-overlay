@@ -22,6 +22,7 @@ Instructions for agents and contributors changing this repository. The [README](
 ## Ground rules
 
 - **Pull requests only.** `main` is protected: every change goes through a branch and a pull request, and CI must pass. Only the owner merges. When one change depends on another that isn't merged, branch from it and say so in the pull request.
+- **Required checks.** The rules for `main` require `Scripts and tool tests` and `pkgcheck`. [Repository CI](.github/workflows/repo-ci.yml) reports both on every pull request, whatever it changes, so a pull request that only touches repository-wide files can be merged too. The package groups' CI workflows report the same two names, plus their builds, when their files change.
 - **Commit identity:** `irregularthanis <343663069+irregularthanis@users.noreply.github.com>`. No AI attribution lines (`Co-Authored-By`, "Generated with …") in commits or pull requests.
 - **Every package is keyworded `~amd64`.** Users accept it with `*/*::irregularthanis ~amd64`.
 - **Docs start with a linked table of contents** before the first `##` heading, and every link must resolve.
@@ -37,7 +38,7 @@ Instructions for agents and contributors changing this repository. The [README](
 | `metadata/md5-cache/` | The committed metadata cache, regenerated per package (see [step 7](#7-manifest-and-metadata-cache)) |
 | `scripts/` | Bump scripts (`<package>_bump.py`, `bump.py` for the CachyOS group) and `ci-manifest.sh` |
 | `scripts/tests/` | Unit tests, build tests and their [README](scripts/tests/README.md). Tests live here because top-level directories trip pkgcheck |
-| `.github/workflows/` | One CI and one bump workflow per package or group, plus [Workflows CI](.github/workflows/workflows-ci.yml), which checks the workflows themselves |
+| `.github/workflows/` | One CI and one bump workflow per package or group, plus [Repository CI](.github/workflows/repo-ci.yml), which runs every script's unit tests, shellcheck and pkgcheck on every pull request, and [Workflows CI](.github/workflows/workflows-ci.yml), which checks the workflows themselves |
 
 ## Adding a patched Gentoo package
 
@@ -144,7 +145,7 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
   3. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container.
   4. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens.
   5. Open the pull request with `peter-evans/create-pull-request@v8`, `draft: problems`.
-  6. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves.
+  6. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
   7. Fail the run when there were problems.
 
 Don't use YAML anchors. [Workflows CI](.github/workflows/workflows-ci.yml) checks the pipefail rule for every workflow.
@@ -199,6 +200,8 @@ When a release that Gentoo ships already has the fix, the bump script finds the 
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`
 - The package's row in the Maintenance table in [README.md](README.md), and its sections, table, commands and pkgcheck exception in [scripts/tests/README.md](scripts/tests/README.md)
 - Any link to the package's README elsewhere
+
+The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which the bump workflow starts on it. After pushing the removals, start it again with `gh workflow run repo-ci.yml --ref bump/<package>`, so that it checks the final state.
 
 Tell users in the pull request to remove a `package.mask` for `<package>::gentoo` if they added one. When upstream has the fix but Gentoo hasn't shipped it, keep the package and update its README's upstream status.
 
