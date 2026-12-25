@@ -161,7 +161,7 @@ labwc leaves an output automatically placed until a configuration sets its posit
 
 ## Results per case
 
-From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/actions/runs/49011364206). Layouts are `xrandr` geometry after the case; "—" means the case doesn't apply to that build.
+From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/actions/runs/49011364206); W4–W12 from [CI run 51819713185](https://github.com/irregularthanis/gentoo-overlay/actions/runs/51819713185), where the other cases had the same results. Layouts are `xrandr` geometry (on Wayland, `wlr-randr` positions) after the case; "—" means the case doesn't apply to that build.
 
 | # | Stock | Patched |
 |---|---|---|
