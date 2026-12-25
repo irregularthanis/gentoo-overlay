@@ -355,7 +355,7 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
 
 ### UI tests
 
-[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`.
+[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`. Wayland covers the same cases as X11 except drags and new displays, which labwc's headless backend can't drive.
 
 ## openrgb-plugin-effects
 
