@@ -150,7 +150,7 @@ labwc leaves an output automatically placed until a configuration sets its posit
 | W2 | Output 1 **Mirror of** output 2, Apply | Output 1 at output 2's position (1680,0); output 3 unchanged; output 1's **Mirror of** shows output 2 |
 | W3 | Stop mirroring | Output 1 right of the rest (3600,0); the others unchanged |
 | W4 | As X3: `LAYOUT=origin`, output 1 **Mirror of** output 2 | Outputs 1 and 2 at 0,0 in 1920x1080; output 3 unchanged at 3840,0 |
-| W5 | As X14: `LAYOUT=three`, outputs 1 and 3 **Mirror of** output 2 | All three at output 2's position; output 3's **Mirror of** shows output 2 |
+| W5 | As X14: `LAYOUT=three`, outputs 1 and 3 **Mirror of** output 2 | All three at output 2's position; output 3's **Mirror of** shows output 1. It shows the first output, in the dialog's order, that the selected one mirrors, and output 3 now mirrors output 1 too (on X11, X14's A comes first) |
 | W6 | As X15: `LAYOUT=three`, output 1 **Mirror of** output 2, output 3 **Mirror of** output 1 | Output 3 joins outputs 1 and 2; output 1 still mirrors output 2 |
 | W7 | As X16: after W5, output 1 **Mirror of** None | Outputs 2 and 3 still mirrored; output 1 right of them (1920,0) |
 | W8 | As X9: after W2 (kept), output 1 **Mirror of** None, Apply, "Restore the previous configuration" | The kept mirror is back |

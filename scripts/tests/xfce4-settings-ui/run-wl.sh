@@ -87,7 +87,11 @@ check "C unchanged" eq "$(geom HEADLESS-3)" "1680x1200+3840+0"
 OUT=$RES/W5; : > "$OUT.txt"; log "== wl-$V W5"; LAYOUT=three start
 mirror_of_apply "Headless output 1" "$A"; mirror_of_apply "Headless output 3" "$A"; info "after: $(layout)"
 check "all three at A's position" eq "$(geom HEADLESS-1) $(geom HEADLESS-3)" "$(geom HEADLESS-2) $(geom HEADLESS-2)"
-check "C's Mirror of shows A" eq "$(mirror_of "Headless output 3")" "$A"
+# Mirror of shows the first output, in the dialog's order, that the selected
+# one mirrors: with all three at one origin, C mirrors B (output 1) too, and B
+# comes first here (on X11, X14's A is DUMMY0 and comes first)
+c=$(mirror_of "Headless output 3"); info "output 3's Mirror of: $c"
+check "C's Mirror of shows the first output it mirrors (B)" eq "$c" "$B"
 
 OUT=$RES/W6; : > "$OUT.txt"; log "== wl-$V W6"; LAYOUT=three start
 mirror_of_apply "Headless output 1" "$A"; mirror_of_apply "Headless output 3" "$B"; info "after: $(layout)"
