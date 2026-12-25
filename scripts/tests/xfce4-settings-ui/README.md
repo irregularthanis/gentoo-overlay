@@ -33,24 +33,24 @@ The tests run in this overlay's CI ([workflow](../../../.github/workflows/xfce4-
 
 | Change | Cases |
 |---|---|
-| **Mirror of:** per output. Choosing an output gives the selected one the same origin, rotation, reflection and scale, and a mode of the same size, keeping the refresh rate closest to its current one. Only outputs it can match are listed | X2, X3, X5, X14, X15, W1, W2 |
-| **None** moves the output to the right of the rest of the layout | X4, X16, W3 |
-| The **Mirror displays** checkbox is gone; mirroring all outputs is choosing the same output in each **Mirror of:** | X1, X2, X14 |
-| Mirroring is in the display settings backends (`xfce_display_settings_mirror_output()` and its X11 and Wayland class methods). Mirroring all outputs, the quick-setup popup's Mirror button, goes through the same code | X21, X23 |
+| **Mirror of:** per output. Choosing an output gives the selected one the same origin, rotation, reflection and scale, and a mode of the same size, keeping the refresh rate closest to its current one. Only outputs it can match are listed | X2, X3, X5, X14, X15, W1, W2, W4, W5, W6 |
+| **None** moves the output to the right of the rest of the layout | X4, X16, W3, W7 |
+| The **Mirror displays** checkbox is gone; mirroring all outputs is choosing the same output in each **Mirror of:** | X1, X2, X14, W5, W9, W12 |
+| Mirroring is in the display settings backends (`xfce_display_settings_mirror_output()` and its X11 and Wayland class methods). Mirroring all outputs, the quick-setup popup's Mirror button, goes through the same code | X21, X23, W11 |
 | Outputs sharing an origin don't count as overlapping, and dragging one output of a mirror moves all of them | X6, X7, X8, X17 |
 | `xfsettingsd` with "mirror" for new displays: a new output joins an existing mirror, else the primary output, else the output at the origin, in a mode of the same size; without such a mode it stays at the origin in its preferred mode, as before | X12, X18, X19, X20 |
-| Unchanged behaviour that must keep working: restore after Apply, saved across restarts, "extend" for new displays | X9, X10, X13 |
+| Unchanged behaviour that must keep working: restore after Apply, saved across restarts, "extend" for new displays | X9, X10, X13, W8, W10 |
 
 ## Results
 
-Latest full run: [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/actions/runs/49011364206), 2026-12-12, the patch as of commit `6acba06`. The X11 job took 12 minutes and the Wayland job 2.
+Latest full run: [CI run 51819713185](https://github.com/irregularthanis/gentoo-overlay/actions/runs/51819713185), 2026-12-25, the patch as of commit `6acba06`. The X11 job took 13 minutes and the Wayland job 6.
 
 | Job | Build | Pass | Fail | Info |
 |---|---|---|---|---|
 | X11 | stock | 23 | 3 | 42 |
 | X11 | patched | 51 | 0 | 42 |
-| Wayland | stock | 4 | 0 | 1 |
-| Wayland | patched | 8 | 0 | 4 |
+| Wayland | stock | 8 | 0 | 8 |
+| Wayland | patched | 23 | 0 | 26 |
 
 Stock fails three checks, all of which the patch fixes:
 
@@ -106,7 +106,7 @@ The dummy driver can't rotate outputs (the real desktop's third monitor is rotat
 
 All dummy outputs also have the driver's standard modes, so a size every output has always exists: the popup's Mirror button is always available. With no other common size, mirroring all three uses 2048x1536.
 
-Wayland uses labwc's headless backend with three outputs. Headless outputs have only custom modes: output 3 gets 1680x1200, outputs 1 and 2 get 1920x1080, laid out like X11 (3 at 0,0, 2 at 1680,0, 1 at 3600,0).
+Wayland uses labwc's headless backend with three outputs. Headless outputs have only custom modes: output 3 gets 1680x1200, outputs 1 and 2 get 1920x1080, laid out like X11 (3 at 0,0, 2 at 1680,0, 1 at 3600,0). Output 1 (HEADLESS-1) plays B, output 2 A and output 3 C. `LAYOUT=origin` and `LAYOUT=three` lay them out as on X11; with `three`, output 3 gets 1920x1080 too. A headless output has only the mode it's given, so mirroring all three needs `three`.
 
 ## X11 cases
 
@@ -149,10 +149,19 @@ labwc leaves an output automatically placed until a configuration sets its posit
 | W1 | **Mirror of** offered | Output 2 (same mode) offered to output 1, output 3 (1680x1200 only) not |
 | W2 | Output 1 **Mirror of** output 2, Apply | Output 1 at output 2's position (1680,0); output 3 unchanged; output 1's **Mirror of** shows output 2 |
 | W3 | Stop mirroring | Output 1 right of the rest (3600,0); the others unchanged |
+| W4 | As X3: `LAYOUT=origin`, output 1 **Mirror of** output 2 | Outputs 1 and 2 at 0,0 in 1920x1080; output 3 unchanged at 3840,0 |
+| W5 | As X14: `LAYOUT=three`, outputs 1 and 3 **Mirror of** output 2 | All three at output 2's position; output 3's **Mirror of** shows output 1. It shows the first output, in the dialog's order, that the selected one mirrors, and output 3 now mirrors output 1 too (on X11, X14's A comes first) |
+| W6 | As X15: `LAYOUT=three`, output 1 **Mirror of** output 2, output 3 **Mirror of** output 1 | Output 3 joins outputs 1 and 2; output 1 still mirrors output 2 |
+| W7 | As X16: after W5, output 1 **Mirror of** None | Outputs 2 and 3 still mirrored; output 1 right of them (1920,0) |
+| W8 | As X9: after W2 (kept), output 1 **Mirror of** None, Apply, "Restore the previous configuration" | The kept mirror is back |
+| W9 | As X2: after W2 | Output 2's **Mirror of** shows output 1; no "Mirror displays" checkbox |
+| W10 | As X10: after W2, move output 1 with `wlr-randr`, restart `xfsettingsd`; close and reopen the dialog | `xfsettingsd` restores the mirror; output 1's **Mirror of** still shows output 2 |
+| W11 | As X21 and X23, both builds: `LAYOUT=three`, `xfce4-display-settings -m`, press Mirror, then Extend | All three at one origin with one size, then outputs 1 and 2 apart |
+| W12 | As X1, stock only: `LAYOUT=three`, check "Mirror displays", Apply; uncheck it, Apply | If stock has the checkbox on Wayland: all three at one origin, then apart. Otherwise logged |
 
 ## Results per case
 
-From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/actions/runs/49011364206). Layouts are `xrandr` geometry after the case; "—" means the case doesn't apply to that build.
+From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/actions/runs/49011364206); W4–W12 from [CI run 51819713185](https://github.com/irregularthanis/gentoo-overlay/actions/runs/51819713185), where the other cases had the same results. Layouts are `xrandr` geometry (on Wayland, `wlr-randr` positions) after the case; "—" means the case doesn't apply to that build.
 
 | # | Stock | Patched |
 |---|---|---|
@@ -182,6 +191,15 @@ From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/acti
 | W1 | — | Output 1 is offered None and output 2 |
 | W2 | — | Outputs 1 and 2 at 1680,0, output 3 at 0,0 |
 | W3 | — | Output 1 at 3600,0 |
+| W4 | — | Outputs 1 and 2 at 0,0, output 3 at 3840,0 |
+| W5 | — | All three at 0,0; output 3's **Mirror of** shows output 1 |
+| W6 | — | All three at 0,0 |
+| W7 | — | Outputs 2 and 3 at 0,0, output 1 at 1920,0 |
+| W8 | — | Restored to outputs 1 and 2 at 1680,0 |
+| W9 | — | Output 2's **Mirror of** shows output 1; no checkbox |
+| W10 | — | `xfsettingsd` restores output 1 to 1680,0; reopened dialog shows output 2 |
+| W11 | All three at 0,0, then 0, 1920, 3840 | All three at 0,0, then 0, 1920, 3840 |
+| W12 | Stock has the checkbox on Wayland: all three at 0,0, then 0, 1920, 3840 | — |
 
 ## Not covered
 
