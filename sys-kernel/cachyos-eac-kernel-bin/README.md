@@ -445,22 +445,22 @@ systemd-boot and the CA certificate have one slot each. They're simply replaced,
 
 **With an NVIDIA GPU,** a new kernel is only useful once its matching [`cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) is installed. That can lag behind: CachyOS may build against an `nvidia-drivers` version Gentoo doesn't have yet. Two things protect you:
 
-- **`USE=nvidia` on the kernel** (recommended for NVIDIA users) makes each kernel version require its NVIDIA modules. When they aren't available, `emerge` stops with an error naming the missing package instead of installing the kernel. To update everything else in the meantime, mask the new kernel version, e.g. `echo '>=sys-kernel/cachyos-eac-kernel-bin-7.3.8' >> /etc/portage/package.mask/cachyos-eac`, and remove the mask once the driver arrives.
+- **`USE=nvidia` on the kernel** (recommended for NVIDIA users) makes each kernel version require its NVIDIA modules. When they aren't available, `emerge` stops with an error naming the missing package instead of installing the kernel. To update everything else in the meantime, mask the new kernel version, e.g. `echo '>=sys-kernel/cachyos-eac-kernel-bin-<new version>' >> /etc/portage/package.mask/cachyos-eac`, and remove the mask once the driver arrives.
 - **`cachyos-eac sync` refuses** to move the entry from a kernel with NVIDIA modules to one without, and keeps the current kernel. `cachyos-eac sync <version> --force` switches anyway.
 
 ### Cleaning old kernels with eclean-kernel
 
 `app-admin/eclean-kernel` needs care once the EAC entry exists:
 
-- **Pass `-L std`.** The EAC entry creates `<ESP>/loader/entries/`. If the ESP is `/boot`, eclean-kernel's automatic layout detection then picks the Boot Loader Specification layout, finds none of your `/boot/kernel-<version>` images, and aborts with `No vmlinuz found`. `-L std` makes it read `/boot` the classic way. To make that permanent, add `alias eclean-kernel='eclean-kernel -L std'` to root's shell config.
-- **Keep it away from the EAC kernel.** eclean-kernel doesn't know that `/lib/modules/<version>-cachyos-eac` belongs to a package. Its image is in the modules directory, not `/boot`, so it shows up as a kernel without a `vmlinuz`. With `-n N`, once N of your own kernels are newer than the EAC kernel, eclean-kernel removes the EAC modules, and the EAC boot breaks.
+- **Pass `-L std`.** The EAC entry creates `<ESP>/loader/entries/`. If the ESP is `/boot`, eclean-kernel's automatic layout detection then picks the Boot Loader Specification layout, finds none of your `/boot/kernel-<version>` images, and aborts with `No vmlinuz found`. `-L std` makes it read `/boot` the classic way. To make that permanent, add `alias eclean-kernel='eclean-kernel -L std -A'` to root's shell config. Keep the `-A`: without it, a bare `eclean-kernel` deletes the EAC kernel (next point) without asking.
+- **Keep it away from the EAC kernel.** eclean-kernel doesn't know that `/lib/modules/<version>-cachyos-eac` belongs to a package. Its image is in the modules directory, not `/boot`, so it shows up as a stray kernel without a `vmlinuz`. Stray kernels are removed by **every** run that doesn't ask, with or without `-n`: a bare `eclean-kernel -L std` deletes the EAC modules, and the EAC kernel then can't load its modules: `/boot` (vfat) doesn't mount and the EAC boot fails. Only run it with `-p` (preview) or `-A` (ask), and answer no for the EAC kernel.
 
 ```sh
-eclean-kernel -L std -n 2 -p      # preview; look for *-cachyos-eac
-eclean-kernel -L std -n 2 -A      # if it's listed: ask per kernel, answer no for it
+eclean-kernel -L std -n 2 -p      # preview; the EAC kernel is always listed
+eclean-kernel -L std -n 2 -A      # ask per kernel; answer no for *-cachyos-eac
 ```
 
-Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kernel deleted the EAC modules, `emerge -1 sys-kernel/cachyos-eac-kernel-bin` restores them.
+Remove old EAC kernel versions with Portage instead, naming the exact version: `emerge -a --depclean =sys-kernel/cachyos-eac-kernel-bin-<old version>`. Without a version, `--depclean sys-kernel/cachyos-eac-kernel-bin` selects every installed version, the current one included, because a package named on the command line isn't protected by the world file. If eclean-kernel deleted the EAC modules, reinstall the version the entry boots, `emerge -1 =sys-kernel/cachyos-eac-kernel-bin-<version>`, before rebooting; `cachyos-eac status` then shows the entry's kernel as installed again.
 
 ## Recovery
 
@@ -510,7 +510,7 @@ Remove old EAC kernel versions with `emerge --depclean` instead. If eclean-kerne
 
 AMD and Intel GPUs work, because their drivers are part of the kernel.
 
-**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. For 7.3.7-2, that's 580.196.07 for the 580xx modules and 620.85.02 for the open modules (`~amd64` in Gentoo). Nobody has booted them on Gentoo yet, so read that package's README first. NVIDIA users should set `USE=nvidia` on this package; see [Updating the EAC kernel](#updating-the-eac-kernel).
+**NVIDIA (beta, untested):** Gentoo's `nvidia-drivers` builds its modules locally, so they're unsigned and won't load under `module.sig_enforce=1`. [`x11-drivers/cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installs CachyOS's signed NVIDIA modules for the EAC kernel instead. They must match the EAC kernel build exactly, and `nvidia-drivers` must be exactly the version CachyOS built them for. The versions for the current kernel are in that package's README. Nobody has booted them on Gentoo yet, so read that package's README first. NVIDIA users should set `USE=nvidia` on this package; see [Updating the EAC kernel](#updating-the-eac-kernel).
 
 ## Maintenance
 
@@ -518,7 +518,7 @@ This covers the four packages repackaged from CachyOS (this one, [`systemd-boot-
 
 **Following CachyOS.** A [daily workflow](../../.github/workflows/cachyos-eac-bump.yml) runs `scripts/bump.py --prune`:
 
-- When a CachyOS release is complete on the mirror (generic and x86-64-v3 builds, and both NVIDIA variants), it adds the ebuilds.
+- It adds each package's ebuild for a CachyOS release once all of that package's files are on the mirror: the kernel's generic and x86-64-v3 builds, both NVIDIA variants in both builds. The kernel can therefore come before its NVIDIA modules, which is what `USE=nvidia` guards against.
 - If CachyOS's x86-64-v3 repository skipped the release (it already has a newer kernel), the new ebuilds set `V3_REPO` to the generic repository, so `USE=x86-64-v3` installs the generic build of that version instead of the overlay waiting forever.
 - If CachyOS deletes the x86-64-v3 build of the overlay's newest release (its x86-64-v3 repository moved on to a release the generic one doesn't have yet), it switches that release's kernel and NVIDIA ebuilds to the generic repository in place. The kernel's file decides for both, so they always switch together. The Manifest entries of the `-x86-64-v3` distfiles get the generic files' size and hashes, because the workflow keeps existing entries without downloading them again. The next release goes back to the x86-64-v3 repository.
 - Releases are followed from the generic repository, so one that only the x86-64-v3 repository has is never added.
@@ -535,7 +535,7 @@ The workflow then regenerates the Manifests and metadata cache in a Gentoo conta
 
 A complete release still gets its pull request first, as a draft. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
 
-**By hand:** `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new releases. `--prune` removes ebuilds whose package files CachyOS no longer serves, but never the newest one, and stops on any mirror error instead of treating it as "file gone". Then run `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis`.
+**By hand:** `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new releases. `--prune` removes ebuilds whose package files CachyOS no longer serves, but never the newest one, and stops on any mirror error instead of treating it as "file gone". Then regenerate the Manifest and the package's metadata cache entries as in [AGENTS.md, step 7](../../AGENTS.md#7-manifest-and-metadata-cache): run plainly, `egencache` regenerates the synced copy in `/var/db/repos/irregularthanis` on a machine with the overlay enabled, not your checkout.
 
 **Tests.** The [CachyOS EAC CI](../../.github/workflows/cachyos-eac-ci.yml) runs on pushes and pull requests that change these packages, `cachyos-eac`, `bump.py` or their tests:
 
