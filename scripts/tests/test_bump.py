@@ -548,6 +548,37 @@ class HealthChecks(OverlayCase):
         # The kernel itself is bumped
         self.assertIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
 
+    def test_v3_file_gone_without_nvidia_generic_files_switches_neither(self):
+        """The kernel never switches without its NVIDIA modules: both, or neither."""
+        pv, mirror = self.v3_gone()
+        gone = bump.upstream_urls(NVIDIA, pv, bump.GENERIC_REPO)[0]
+        mirror.present.discard(gone)
+        problems = self.run_main(mirror)
+        for cp in (KERNEL, NVIDIA):
+            self.assertEqual(bump.ebuild_v3_repo(self.tmp / cp / self.ebuilds(cp)[-1]), bump.V3_REPO, cp)
+            self.assertEqual((self.tmp / cp / "Manifest").read_text(), (ROOT / cp / "Manifest").read_text(), cp)
+            self.assertTrue(any(p.startswith(f"{cp}: no installable version") for p in problems), (cp, problems))
+
+    def sdboot_release(self, upstream):
+        """A mirror that is up to date except for systemd-boot release `upstream`."""
+        pv = self.current(KERNEL)
+        packages = self.packages(self.upstream_of(KERNEL, pv))
+        packages["systemd-boot-cachyos-signed"] = (upstream, [])
+        return Mirror(packages, present=self.all_urls(pv))
+
+    def test_sdboot_version_that_does_not_map_back_is_a_problem(self):
+        """A systemd-boot version without the _<n> part is reported, not a crash."""
+        for upstream in ("264-1", "263.1-1"):
+            with self.subTest(upstream=upstream):
+                before = self.ebuilds(SDBOOT)
+                problems = self.run_main(self.sdboot_release(upstream))
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn(f"{SDBOOT}: CachyOS version {upstream} isn't of the form", problems[0])
+                self.assertEqual(self.ebuilds(SDBOOT), before)
+
+    def test_sdboot_version_that_does_not_map_back_exits_3(self):
+        self.assertEqual(self.run_script(self.sdboot_release("264-1")), 3)
+
     def test_package_missing_from_the_repository_is_a_problem(self):
         pv = self.current(KERNEL)
         packages = self.packages(self.upstream_of(KERNEL, pv))

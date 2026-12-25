@@ -530,9 +530,10 @@ The workflow then regenerates the Manifests and metadata cache in a Gentoo conta
 
 - a package's newest version can no longer be downloaded;
 - a CachyOS release has stayed incomplete on the mirror for more than three days;
-- a package has gone from CachyOS's repository.
+- a package has gone from CachyOS's repository;
+- a systemd-boot version isn't of the form `<systemd version>_<n>-<release>` the ebuild's version is mapped from.
 
-A complete release still gets its pull request first. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
+A complete release still gets its pull request first, as a draft. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
 
 **By hand:** `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new releases. `--prune` removes ebuilds whose package files CachyOS no longer serves, but never the newest one, and stops on any mirror error instead of treating it as "file gone". Then run `ebuild <new ebuild> manifest` and `egencache --update --repo irregularthanis`.
 
