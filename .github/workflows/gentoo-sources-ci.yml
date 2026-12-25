@@ -34,6 +34,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: gentoo-sources-ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   scripts:
     name: Scripts and tool tests

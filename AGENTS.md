@@ -134,19 +134,21 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
 - Jobs:
   - Scripts and tool tests: unit tests and shellcheck.
   - pkgcheck: `pkgcore/pkgcheck-action@v1` with `-k=-MasterPackageClobbered <category>/<package>`. That check flags every package with Gentoo's name, which is the point here; every other check stays on.
-  - A build job: in the stage3 container, pull requests and manual runs only, one step per phase.
+  - A build job: in the stage3 container, pull requests and manual runs only, one step per phase, with `timeout-minutes`.
+- Top level: `permissions: contents: read`, and `concurrency: {group: <package>-ci-${{ github.ref }}, cancel-in-progress: true}`, so a newer push cancels the older run of the same branch.
 
 **`<package>-bump.yml`:**
-- A daily cron at a minute no other bump uses.
-- Permissions: `contents`, `pull-requests` and `actions: write`.
+- A daily cron at a time no other bump uses.
+- Top level: `permissions: contents: read` and `concurrency: {group: <package>-bump, cancel-in-progress: false}`. The job: `contents`, `pull-requests` and `actions: write`.
 - Steps, in order:
   1. Clone `gentoo-mirror/gentoo`.
   2. Run the script. Start that `run:` block with `set -o pipefail` (see [Pitfalls](#pitfalls)). Then `python3 … | tee bump.log || rc=$?`: exit 3 sets `problems=true`, any other failure stops the job.
-  3. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container.
-  4. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens.
-  5. Open the pull request with `peter-evans/create-pull-request@v8`, `draft: problems`.
-  6. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
-  7. Fail the run when there were problems.
+  3. A `Run summary` step with `if: always()`, copying the script's `--summary` file to `$GITHUB_STEP_SUMMARY`, so a problem that changes no file is still visible on the run page.
+  4. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container.
+  5. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens. The pull request text then says they were allowed to fail, not that they passed.
+  6. Open the pull request with `peter-evans/create-pull-request@v8`, `draft: problems`.
+  7. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
+  8. Fail the run when there were problems.
 
 Don't use YAML anchors. [Workflows CI](.github/workflows/workflows-ci.yml) checks the pipefail rule for every workflow.
 

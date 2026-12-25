@@ -439,8 +439,9 @@ Offline checks of the workflow files, run by the [Workflows CI](../../.github/wo
 
 | Area | What is checked |
 |---|---|
-| Exit status through a pipe | GitHub runs a step without its own `shell:` as `bash -e`, with no pipefail. A step that pipes a script into `tee` and records `rc=$?` must set `set -o pipefail`, or it records `tee`'s status instead of the script's. Workflows whose jobs set `shell: bash` (which adds pipefail) are exempt |
+| Exit status through a pipe | GitHub runs a step without its own `shell:` as `bash -e`, with no pipefail. A step that pipes a script into `tee` and records `rc=$?` must set `set -o pipefail`, or it records `tee`'s status instead of the script's. A step is exempt when its workflow, or its own job, sets `shell: bash` (which adds pipefail); one job's default doesn't exempt the workflow's other jobs |
 | Bump workflows | Every `*-bump.yml` has one script step that records its status, and it sets pipefail, so exit status 3 opens a draft pull request and fails the run; its pull request step sets `draft` on problems, and its unit test and pkgcheck steps are allowed to fail then, so the draft is still opened |
+| CI runs | Each package group's CI and Repository CI cancel an older run of the same branch (`concurrency` per `github.ref`); every job that runs only on pull requests and by hand (builds, installs, boot tests) sets `timeout-minutes` |
 | Required checks | [Repository CI](../../.github/workflows/repo-ci.yml) has a job for each check the rules for `main` require (`Scripts and tool tests`, `pkgcheck`) and runs on every pull request, with no path filter; every package group's CI reports both too; every bump workflow starts Repository CI on its pull request whenever it opens or updates it, also when the package is being retired |
 
 ## pkgcheck exceptions
