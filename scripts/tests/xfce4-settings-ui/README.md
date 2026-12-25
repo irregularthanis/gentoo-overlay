@@ -43,14 +43,14 @@ The tests run in this overlay's CI ([workflow](../../../.github/workflows/xfce4-
 
 ## Results
 
-Latest full run: [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/actions/runs/49011364206), 2026-12-12, the patch as of commit `6acba06`. The X11 job took 12 minutes and the Wayland job 2.
+Latest full run: [CI run 51819713185](https://github.com/irregularthanis/gentoo-overlay/actions/runs/51819713185), 2026-12-25, the patch as of commit `6acba06`. The X11 job took 13 minutes and the Wayland job 6.
 
 | Job | Build | Pass | Fail | Info |
 |---|---|---|---|---|
 | X11 | stock | 23 | 3 | 42 |
 | X11 | patched | 51 | 0 | 42 |
-| Wayland | stock | 4 | 0 | 1 |
-| Wayland | patched | 8 | 0 | 4 |
+| Wayland | stock | 8 | 0 | 8 |
+| Wayland | patched | 23 | 0 | 26 |
 
 Stock fails three checks, all of which the patch fixes:
 
@@ -191,6 +191,15 @@ From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/acti
 | W1 | — | Output 1 is offered None and output 2 |
 | W2 | — | Outputs 1 and 2 at 1680,0, output 3 at 0,0 |
 | W3 | — | Output 1 at 3600,0 |
+| W4 | — | Outputs 1 and 2 at 0,0, output 3 at 3840,0 |
+| W5 | — | All three at 0,0; output 3's **Mirror of** shows output 1 |
+| W6 | — | All three at 0,0 |
+| W7 | — | Outputs 2 and 3 at 0,0, output 1 at 1920,0 |
+| W8 | — | Restored to outputs 1 and 2 at 1680,0 |
+| W9 | — | Output 2's **Mirror of** shows output 1; no checkbox |
+| W10 | — | `xfsettingsd` restores output 1 to 1680,0; reopened dialog shows output 2 |
+| W11 | All three at 0,0, then 0, 1920, 3840 | All three at 0,0, then 0, 1920, 3840 |
+| W12 | Stock has the checkbox on Wayland: all three at 0,0, then 0, 1920, 3840 | — |
 
 ## Not covered
 
