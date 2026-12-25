@@ -7,6 +7,8 @@
 #
 # Usage: ci-manifest.sh CATEGORY/PACKAGE...
 set -euo pipefail
+# With no package, egencache below would regenerate every package's entries
+[[ $# -gt 0 ]] || { echo "usage: ci-manifest.sh CATEGORY/PACKAGE..." >&2; exit 2; }
 
 mkdir -p /etc/portage/repos.conf
 cat > /etc/portage/repos.conf/irregularthanis.conf <<'EOF'

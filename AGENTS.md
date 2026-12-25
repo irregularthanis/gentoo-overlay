@@ -144,7 +144,7 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
   1. Clone `gentoo-mirror/gentoo`.
   2. Run the script. Start that `run:` block with `set -o pipefail` (see [Pitfalls](#pitfalls)). Then `python3 … | tee bump.log || rc=$?`: exit 3 sets `problems=true`, any other failure stops the job.
   3. A `Run summary` step with `if: always()`, copying the script's `--summary` file to `$GITHUB_STEP_SUMMARY`, so a problem that changes no file is still visible on the run page.
-  4. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container.
+  4. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container. It refuses to run with no package, because `egencache` would then regenerate every package's entries; skip the step when there is nothing to update.
   5. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens. The pull request text then says they were allowed to fail, not that they passed.
   6. Open the pull request with `peter-evans/create-pull-request@v8`, `draft: problems`.
   7. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.

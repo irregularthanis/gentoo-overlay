@@ -60,6 +60,7 @@ NVIDIA_VARIANTS = {
     "linux-cachyos-eac-nvidia-open": ("NV_OPEN_VER", "nvidia-utils"),
     "linux-cachyos-eac-nvidia-580xx": ("NV_580_VER", "nvidia-580xx-utils"),
 }
+NVIDIA_CP = "x11-drivers/cachyos-eac-nvidia-bin"
 
 # Repository of the x86-64-v3 kernel and NVIDIA builds. The kernel and NVIDIA
 # ebuilds carry it as V3_REPO; for a release the x86-64-v3 repository skipped
@@ -195,17 +196,22 @@ DEPENDS = {}
 BUILDDATES = {}   # repo -> package -> build time (Unix seconds)
 
 # Rewrite NV_OPEN_VER / NV_580_VER in an NVIDIA ebuild from the module
-# packages' DEPENDS (e.g. nvidia-utils=620.85.02).
-def update_nvidia_versions(ebuild, repo, kernel_ver, dry):
+# packages' DEPENDS (e.g. nvidia-utils=620.85.02). For a new ebuild (new),
+# a version it can't take from the right package is a problem: the ebuild
+# would keep the previous release's exact nvidia-drivers pin. Otherwise
+# (an ebuild already there, only checked) it is printed to the log.
+def update_nvidia_versions(ebuild, repo, kernel_ver, dry, new=False):
+    report = problem if new else (lambda msg: print(f"  {msg}"))
     text = ebuild.read_text()
     for pkg, (var, utils) in NVIDIA_VARIANTS.items():
         deps = DEPENDS[repo].get(pkg, [])
         if VERSIONS[repo].get(pkg) != kernel_ver:
-            print(f"  {pkg} is not at {kernel_ver} yet ({VERSIONS[repo].get(pkg)}); check before releasing",
-                  file=sys.stderr)
+            report(f"{NVIDIA_CP}: {pkg} is at {VERSIONS[repo].get(pkg)}, not {kernel_ver}; "
+                   f"check {var} in {ebuild.name} before releasing")
         ver = next((d.split("=", 1)[1] for d in deps if d.startswith(utils + "=")), None)
         if not ver:
-            print(f"  could not find {utils}= in {pkg} DEPENDS", file=sys.stderr)
+            report(f"{NVIDIA_CP}: no {utils}= in {pkg}'s DEPENDS; {var} in {ebuild.name} "
+                   f"keeps its previous value, set it by hand")
             continue
         new = re.sub(rf'^{var}="[^"]*"', f'{var}="{ver}"', text, flags=re.M)
         if new != text:
@@ -286,7 +292,7 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         if cp.startswith(("sys-kernel/", "x11-drivers/")):
             set_v3_repo(target, v3_repo)
     if cp.startswith("x11-drivers/"):
-        update_nvidia_versions(target if not dry else src, repo, upstream, dry)
+        update_nvidia_versions(target if not dry else src, repo, upstream, dry, new=True)
     return pv
 
 # After a v3_gone_fallback switch, each USE=x86-64-v3 distfile of version pv
