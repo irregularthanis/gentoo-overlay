@@ -143,6 +143,56 @@ class VersionMapping(unittest.TestCase):
         self.assertEqual(sorted(pvs, key=bump.vkey), ["7.3.7_p2", "7.3.7_p10", "7.3.10_p1", "7.4.0_p1"])
 
 
+class KernelPostinst(unittest.TestCase):
+    """The kernel ebuild's pkg_postinst, run in bash with Portage's helpers
+    and the cachyos-eac tool stubbed: when it syncs the EAC entry itself."""
+
+    STUBS = r"""
+inherit() { :; }
+use() { [[ " ${USE_FLAGS} " == *" $1 "* ]]; }
+has() { local x=$1; shift; [[ " $* " == *" ${x} "* ]]; }
+has_version() { [[ ${NVIDIA_INSTALLED} == 1 ]]; }
+elog() { echo "elog: $*"; }
+ewarn() { echo "ewarn: $*"; }
+depmod() { :; }
+cachyos-eac() { echo "tool: $*"; }
+"""
+
+    def postinst(self, use, replacing="", nvidia_installed=False):
+        eb = max((ROOT / KERNEL).glob("*.ebuild"))
+        pv = eb.stem[len("cachyos-eac-kernel-bin-"):]
+        script = self.STUBS + f'source "{eb}"\npkg_postinst\n'
+        env = {"PATH": "/usr/bin:/bin", "PV": pv, "P": f"cachyos-eac-kernel-bin-{pv}",
+               "USE_FLAGS": use, "REPLACING_VERSIONS": replacing.replace("PV", pv),
+               "NVIDIA_INSTALLED": "1" if nvidia_installed else "0"}
+        out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True, check=True).stdout
+        kv = f"{pv.rsplit('_p', 1)[0]}-{pv.rsplit('_p', 1)[1]}-cachyos-eac"
+        return out, kv
+
+    def test_without_nvidia_syncs(self):
+        out, kv = self.postinst("")
+        self.assertIn(f"tool: sync {kv}", out)
+
+    def test_nvidia_new_version_leaves_the_sync_to_the_nvidia_package(self):
+        for replacing in ("", "7.3.7_p3"):
+            with self.subTest(replacing=replacing):
+                out, kv = self.postinst("nvidia", replacing, nvidia_installed=True)
+                self.assertNotIn("tool: sync", out)
+                self.assertIn(f"switches to {kv} when cachyos-eac-nvidia-bin", out)
+
+    def test_nvidia_same_version_reinstall_syncs_and_asks_for_the_modules(self):
+        """The NVIDIA package isn't reinstalled with the kernel, so the kernel
+        syncs: otherwise the ESP keeps the previous image, which may reject
+        the reinstalled modules (a build switched at the same version)."""
+        out, kv = self.postinst("nvidia x86-64-v3", "PV", nvidia_installed=True)
+        self.assertIn(f"tool: sync {kv}", out)
+        self.assertIn("emerge --oneshot =x11-drivers/cachyos-eac-nvidia-bin-", out)
+
+    def test_nvidia_same_version_without_its_modules_waits_for_them(self):
+        out, _ = self.postinst("nvidia", "PV", nvidia_installed=False)
+        self.assertNotIn("tool: sync", out)
+
+
 class RepoParsing(unittest.TestCase):
     def test_versions_and_depends(self):
         mirror = Mirror({

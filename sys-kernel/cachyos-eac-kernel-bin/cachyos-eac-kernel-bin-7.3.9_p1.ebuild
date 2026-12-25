@@ -65,10 +65,23 @@ pkg_postinst() {
 	fi
 
 	if use nvidia; then
-		# cachyos-eac-nvidia-bin-${PV} is installed next and switches the
-		# entry once its modules are in place
-		elog "The EAC boot entry switches to ${KV} when cachyos-eac-nvidia-bin-${PV} is installed."
-		return
+		if ! { has "${PV}" ${REPLACING_VERSIONS} &&
+				has_version "~x11-drivers/cachyos-eac-nvidia-bin-${PV}"; }; then
+			# cachyos-eac-nvidia-bin-${PV} is installed next and switches the
+			# entry once its modules are in place
+			elog "The EAC boot entry switches to ${KV} when cachyos-eac-nvidia-bin-${PV} is installed."
+			return
+		fi
+		# Reinstalled at the same version, with its NVIDIA modules already
+		# installed: those aren't reinstalled with it, so nothing else syncs
+		# the entry, and the ESP would keep the previous kernel image. That
+		# image only loads modules signed for its own build, and the build can
+		# change at the same version (scripts/bump.py switches a release whose
+		# x86-64-v3 build CachyOS deleted to the generic one). Sync here, and
+		# have the NVIDIA modules reinstalled to match.
+		ewarn "${P} was reinstalled at the same version. Reinstall its NVIDIA modules"
+		ewarn "too, so they match this kernel build, before booting the EAC entry:"
+		ewarn "  emerge --oneshot =x11-drivers/cachyos-eac-nvidia-bin-${PV}"
 	fi
 
 	local rc=0
