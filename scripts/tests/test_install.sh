@@ -145,7 +145,9 @@ phase_setup() {
 	# Containers can't use Portage's sandboxes. Dependencies come prebuilt from
 	# Gentoo's binary package server.
 	FEATURES="${FEATURES} -sandbox -usersandbox -ipc-sandbox -network-sandbox -pid-sandbox getbinpkg"
-	EMERGE_DEFAULT_OPTS="--color=n --quiet-build=y"
+	# Every build prints its output to the job log, so a long compile shows
+	# its progress instead of minutes of silence
+	EMERGE_DEFAULT_OPTS="--color=n --quiet-build=n"
 	CLEAN_DELAY=0
 	EMERGE_WARNING_DELAY=0
 	EOF
@@ -520,8 +522,8 @@ phase_esp_ebuilds() {
 
 	# Reinstalling the kernel re-syncs the entry, and neither warns nor
 	# deletes the kernel's files. The copies on the ESP are changed first, so
-	# check_entry passing shows the package's own postinst re-synced them
-	# (emerge --quiet-build hides that output).
+	# check_entry passing shows the package's own postinst re-synced them,
+	# whatever emerge prints.
 	echo x >> "$(esp_dir)/vmlinuz"
 	emerge --oneshot sys-kernel/cachyos-eac-kernel-bin 2>&1 | tee "$log"
 	check_entry "$KV"

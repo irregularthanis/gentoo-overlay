@@ -443,6 +443,7 @@ Offline checks of the workflow files, run by the [Workflows CI](../../.github/wo
 | Bump workflows | Every `*-bump.yml` has one script step that records its status, and it sets pipefail, so exit status 3 opens a draft pull request and fails the run; its pull request step sets `draft` on problems, and its unit test and pkgcheck steps are allowed to fail then, so the draft is still opened |
 | CI runs | Each package group's CI and Repository CI cancel an older run of the same branch (`concurrency` per `github.ref`); every job that runs only on pull requests and by hand (builds, installs, boot tests) sets `timeout-minutes` |
 | Required checks | [Repository CI](../../.github/workflows/repo-ci.yml) has a job for each check the rules for `main` require (`Scripts and tool tests`, `pkgcheck`) and runs on every pull request, with no path filter; every package group's CI reports both too; every bump workflow starts Repository CI on its pull request whenever it opens or updates it, also when the package is being retired |
+| Build output | Every test script that sets up Portage for CI (`test_install.sh`, `test_gentoo_sources.sh`, `test_xfce4_settings.sh`, `test_openrgb_plugin_effects.sh`) builds with `--quiet-build=n` and without `--jobs`, so a package compiled from source prints its build to the job log instead of minutes of silence |
 
 ## pkgcheck exceptions
 
