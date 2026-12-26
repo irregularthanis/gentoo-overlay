@@ -1,6 +1,7 @@
 """Offline tests for scripts/bump.py. Run: python3 -m unittest discover -s scripts/tests"""
 import importlib.util
 import io
+import re
 import runpy
 import shutil
 import subprocess
@@ -583,6 +584,47 @@ class HealthChecks(OverlayCase):
         present |= self.all_urls(self.current(KERNEL))
         packages = self.built(self.packages(new_ver), bump.STUCK_DAYS - 2)
         self.assertEqual(self.run_main(Mirror(packages, present=present)), [])
+
+    def nv_var_root(self, pv, var):
+        text = (ROOT / NVIDIA / f"cachyos-eac-nvidia-bin-{pv}.ebuild").read_text()
+        return re.search(rf'^{var}="([^"]*)"', text, re.M).group(1)
+
+    def nv_var(self, pv, var):
+        text = (self.tmp / NVIDIA / f"cachyos-eac-nvidia-bin-{pv}.ebuild").read_text()
+        return re.search(rf'^{var}="([^"]*)"', text, re.M).group(1)
+
+    def test_new_release_without_exact_utils_version_is_a_problem(self):
+        # CachyOS changes the 580xx modules' dependency to a range: the new
+        # ebuild would keep the previous release's exact pin
+        new_pv, new_ver = self.next_kernel()
+        old = self.nv_var_root(self.current(NVIDIA), "NV_580_VER")
+        packages = self.packages(new_ver)
+        packages["linux-cachyos-eac-nvidia-580xx"] = (new_ver, ["nvidia-580xx-utils>=580"])
+        problems = self.run_main(Mirror(packages, present=self.all_urls(new_pv)))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{NVIDIA}: no nvidia-580xx-utils="), problems)
+        self.assertIn("NV_580_VER", problems[0])
+        self.assertEqual(self.nv_var(new_pv, "NV_580_VER"), old)
+
+    def test_new_release_with_nvidia_variant_at_another_version_is_a_problem(self):
+        # The 580xx package on the mirror is a different build than the
+        # kernel's (its file for this release is still there)
+        new_pv, new_ver = self.next_kernel()
+        packages = self.packages(new_ver)
+        packages["linux-cachyos-eac-nvidia-580xx"] = (self.upstream_of(KERNEL, self.current(KERNEL)),
+                                                      ["nvidia-580xx-utils=580.196.07"])
+        problems = self.run_main(Mirror(packages, present=self.all_urls(new_pv)))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("linux-cachyos-eac-nvidia-580xx is at", problems[0])
+        self.assertIn(f"not {new_ver}", problems[0])
+
+    def test_up_to_date_nvidia_without_exact_utils_version_is_not_a_problem(self):
+        # Only checked, nothing written: printed to the log, not a problem
+        pv = self.current(KERNEL)
+        packages = self.packages(self.upstream_of(KERNEL, pv))
+        packages["linux-cachyos-eac-nvidia-580xx"] = (packages["linux-cachyos-eac-nvidia-580xx"][0],
+                                                      ["nvidia-580xx-utils>=580"])
+        self.assertEqual(self.run_main(Mirror(packages, present=self.all_urls(pv))), [])
 
     def test_dropped_nvidia_variant_is_a_problem_once_stuck(self):
         # CachyOS stops building the 580xx modules: its file never comes
