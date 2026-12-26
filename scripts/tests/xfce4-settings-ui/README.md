@@ -43,14 +43,14 @@ The tests run in this overlay's CI ([workflow](../../../.github/workflows/xfce4-
 
 ## Results
 
-Latest full run: [CI run 51819713185](https://github.com/irregularthanis/gentoo-overlay/actions/runs/51819713185), 2026-12-25, the patch as of commit `6acba06`. The X11 job took 13 minutes and the Wayland job 6.
+Latest full run: [CI run 51923233518](https://github.com/irregularthanis/gentoo-overlay/actions/runs/51923233518), 2026-12-26, the patch as of commit `6acba06`. The X11 job took 12 minutes and the Wayland job 6.
 
 | Job | Build | Pass | Fail | Info |
 |---|---|---|---|---|
-| X11 | stock | 23 | 3 | 42 |
-| X11 | patched | 51 | 0 | 42 |
+| X11 | stock | 25 | 3 | 41 |
+| X11 | patched | 53 | 0 | 41 |
 | Wayland | stock | 8 | 0 | 8 |
-| Wayland | patched | 23 | 0 | 26 |
+| Wayland | patched | 25 | 0 | 26 |
 
 Stock fails three checks, all of which the patch fixes:
 
