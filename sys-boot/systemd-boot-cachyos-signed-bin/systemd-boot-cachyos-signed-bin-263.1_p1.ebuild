@@ -30,6 +30,12 @@ src_install() {
 }
 
 pkg_postinst() {
+	# The EAC entry and the ESP belong to the system this runs on, not to ROOT
+	if [[ -n ${ROOT} ]]; then
+		elog "Installed into ${ROOT}: the signed systemd-boot on the ESP was not"
+		elog "touched. In that system, run: cachyos-eac sync-loader"
+		return
+	fi
 	command -v cachyos-eac >/dev/null || return
 
 	local rc=0

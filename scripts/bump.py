@@ -260,6 +260,15 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         if cp.startswith("x11-drivers/"):
             update_nvidia_versions(target, repo, upstream, dry=True)
         return pv
+    # A new upstream version whose ebuild version sorts below the newest one
+    # the overlay has would never be installed: Portage keeps the higher one.
+    # This happens when CachyOS's numbering changes form (systemd-boot's
+    # 263_2-1 maps to 263.2_p1, which sorts above 263.1_1-1's 263.1.1_p1),
+    # or when CachyOS goes back to an older release.
+    if existing and vkey(pv) < vkey(existing[-1]):
+        problem(f"{cp}: CachyOS version {upstream} maps to {pv}, which sorts below the overlay's "
+                f"{existing[-1]}, so Portage would never install it; map it by hand")
+        return existing[-1]
     # A release only counts once every file the ebuild needs is on the
     # mirror: the x86-64-v3 repository or the NVIDIA 580xx package can lag.
     # If the x86-64-v3 repository skipped this release, USE=x86-64-v3 gets the
@@ -438,7 +447,10 @@ def main():
     before = {cp: v[-1] for cp in PACKAGES if (v := ebuild_versions(cp))}
     cache = {}
     for cp, (name, repo, mapper) in PACKAGES.items():
-        cache.setdefault(repo, repo_versions(repo))
+        # Each repository database is downloaded once per run, so every
+        # package (and the NVIDIA pins) is compared against the same snapshot
+        if repo not in cache:
+            cache[repo] = repo_versions(repo)
         VERSIONS[repo] = cache[repo]
         if cp.startswith(("sys-kernel/", "x11-drivers/")) and V3_REPO not in VERSIONS:
             VERSIONS[V3_REPO] = repo_versions(V3_REPO)
