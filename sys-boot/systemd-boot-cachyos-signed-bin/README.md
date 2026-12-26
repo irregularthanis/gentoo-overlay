@@ -17,7 +17,7 @@ The firmware starts it from its own boot entry, and it starts the CachyOS EAC ke
 - `/usr/lib/cachyos-eac/systemd-bootx64.efi.signed`, byte-identical to CachyOS's file, with exactly one signature
 - `cachyos-eac setup`/`sync-loader` copy it to `<ESP>/EFI/cachyos-eac/systemd-bootx64.efi`
 
-After an update, the ebuild runs `cachyos-eac sync-loader` if the EAC entry is set up and the ESP is mounted, or warns you to run it otherwise.
+After an update, the ebuild runs `cachyos-eac sync-loader` if the EAC entry is set up and the ESP is mounted. If the entry exists but the ESP isn't mounted, it warns you to mount it and run `cachyos-eac sync-loader`. If the entry isn't set up, or `cachyos-eac` isn't installed, it does nothing: `cachyos-eac setup` copies the loader when you set the entry up.
 
 ## Notes
 
