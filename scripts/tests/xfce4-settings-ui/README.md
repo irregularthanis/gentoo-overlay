@@ -122,9 +122,8 @@ Wayland uses labwc's headless backend with three outputs. Headless outputs have 
 | X6 | Drag the third output around the pair | After X2: drag C from left of the pair to its right, Apply | C right of the pair; B still mirrors A; no overlap |
 | X7 | Drag one output of the pair | After X2: drag the pair's middle 600 down, Apply | The pair moves together to 1680,600; no overlap. Both outputs are under the pointer and the drag takes the one drawn on top |
 | X8 | Drag C onto the pair | After X2: drop C on the pair's middle, Apply | C doesn't end up overlapping the pair; B still mirrors A |
-| X9 | Restore instead of keep | After X2: **Mirror of** None, Apply, "Restore the previous configuration". Stock: "Mirror displays" applied and kept, then unchecked, Apply, Restore | The kept mirror is back |
-| X10 | Saved across a restart | After X2: move B with `xrandr`, restart `xfsettingsd`; then close and reopen the dialog | `xfsettingsd` restores the mirror; B's **Mirror of** still shows A |
-| X11 | Mirror all over a partial mirror | Stock only (needs the checkbox and **Mirror of**) | Logged |
+| X9 | Restore instead of keep | After X2: **Mirror of** None, Apply, "Restore the previous configuration". Stock: "Mirror displays" applied and kept, then unchecked, Apply, Restore | Apply changes the layout; after Restore the kept mirror is back |
+| X10 | Saved across a restart | After X2: move B with `xrandr`, restart `xfsettingsd`; then close and reopen the dialog | `xrandr` moves B; `xfsettingsd` restores the mirror; B's **Mirror of** still shows A |
 | X12 | New output, "mirror" for new displays | After X2: connect a fourth output | Patched: it joins the pair at 1680,0; the pair stays mirrored; no overlap |
 | X13 | New output, "extend" for new displays | As X12 with "extend" | Placed right of the others; the pair stays mirrored; no overlap |
 | X14 | Mirror all three with **Mirror of** | `LAYOUT=three`: B **Mirror of** A, Apply; C **Mirror of** A, Apply | All three at A's position; C's **Mirror of** shows A |
@@ -137,7 +136,7 @@ Wayland uses labwc's headless backend with three outputs. Headless outputs have 
 | X21 | Mirror all from the quick-setup popup | `LAYOUT=three`, `xfce4-display-settings -m` (opens with Extend selected): press Mirror | All three at 0,0 with one size, as stock. Patched: reopened, the dialog shows A in B's and C's **Mirror of** |
 | X23 | Popup: Mirror, then Extend | As X21, then press Extend | Mirrored first, then side by side again, as stock |
 
-There is no X22: it tested the popup with no common size, which the dummy driver can't produce (see [Layouts](#layouts)).
+There is no X11: it checked "Mirror displays" over a pair made with **Mirror of**, which needs both, and no build has both (stock has no **Mirror of**, the patch removes the checkbox), so it never ran. There is no X22: it tested the popup with no common size, which the dummy driver can't produce (see [Layouts](#layouts)).
 
 ## Wayland cases
 
@@ -153,9 +152,9 @@ labwc leaves an output automatically placed until a configuration sets its posit
 | W5 | As X14: `LAYOUT=three`, outputs 1 and 3 **Mirror of** output 2 | All three at output 2's position; output 3's **Mirror of** shows output 1. It shows the first output, in the dialog's order, that the selected one mirrors, and output 3 now mirrors output 1 too (on X11, X14's A comes first) |
 | W6 | As X15: `LAYOUT=three`, output 1 **Mirror of** output 2, output 3 **Mirror of** output 1 | Output 3 joins outputs 1 and 2; output 1 still mirrors output 2 |
 | W7 | As X16: after W5, output 1 **Mirror of** None | Outputs 2 and 3 still mirrored; output 1 right of them (1920,0) |
-| W8 | As X9: after W2 (kept), output 1 **Mirror of** None, Apply, "Restore the previous configuration" | The kept mirror is back |
+| W8 | As X9: after W2 (kept), output 1 **Mirror of** None, Apply, "Restore the previous configuration" | Apply changes the layout; after Restore the kept mirror is back |
 | W9 | As X2: after W2 | Output 2's **Mirror of** shows output 1; no "Mirror displays" checkbox |
-| W10 | As X10: after W2, move output 1 with `wlr-randr`, restart `xfsettingsd`; close and reopen the dialog | `xfsettingsd` restores the mirror; output 1's **Mirror of** still shows output 2 |
+| W10 | As X10: after W2, move output 1 with `wlr-randr`, restart `xfsettingsd`; close and reopen the dialog | `wlr-randr` moves output 1; `xfsettingsd` restores the mirror; output 1's **Mirror of** still shows output 2 |
 | W11 | As X21 and X23, both builds: `LAYOUT=three`, `xfce4-display-settings -m`, press Mirror, then Extend | All three at one origin with one size, then outputs 1 and 2 apart |
 | W12 | As X1, stock only: `LAYOUT=three`, check "Mirror displays", Apply; uncheck it, Apply | If stock has the checkbox on Wayland: all three at one origin, then apart. Otherwise logged |
 
@@ -175,7 +174,6 @@ From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/acti
 | X8 | Drop refused; nothing moves | C below the pair at 0,1080, the pair at 0,0; still mirrored |
 | X9 | Restored to all three at 0,0 (mirror all) | Restored to A and B at 1680,0 |
 | X10 | — | `xfsettingsd` restores B to 1680,0; reopened dialog shows A |
-| X11 | Logged only | — (no checkbox) |
 | X12 | **Fail**: DUMMY3 1920x1200+0+0, on C; pair unchanged | DUMMY3 1920x1080+1680+0, with the pair |
 | X13 | DUMMY3 at 5520,0 (a 1920 gap after the pair) | DUMMY3 at 3600,0, right after the pair |
 | X14 | — | All three at 0,0; C shows A |
@@ -242,7 +240,7 @@ scripts/tests/xfce4-settings-ui/run-wl.sh patched
 | `build.sh` | Builds a tarball, optionally patched, into `/opt/<build>` (in the container) |
 | `x11-session.sh`, `restart.sh` | An X11 session with three dummy outputs; a fresh one with the dialog open |
 | `wl-session.sh`, `restart-wl.sh` | The same for labwc's headless backend |
-| `run-x11.sh`, `run-wl.sh` | The cases. `run-wl.sh`'s layout helpers (`pos`, `geom`, `apart`) print `missing:<output>` for an output `wlr-randr` doesn't list with a mode and position, so a check comparing two outputs fails when `wlr-randr` fails or an output is off; [`test_xfce4_settings_ui.py`](../test_xfce4_settings_ui.py) checks them against sample output, without Docker |
+| `run-x11.sh`, `run-wl.sh` | The cases. `run-wl.sh`'s layout helpers (`pos`, `geom`, `apart`) print `missing:<output>` for an output `wlr-randr` doesn't list with a mode and position, so a check comparing two outputs fails when `wlr-randr` fails or an output is off. `run-x11.sh`'s `geom` does the same for an output `layout.py` doesn't list (no CRTC, or the session is gone), `active` and `apart` build on it, and `overlaps` reports a failed or empty `layout.py`, so "no overlap" doesn't pass in a dead session. A case that undoes a change (X9, X10, W8, W10) first checks that the change took effect. [`test_xfce4_settings_ui.py`](../test_xfce4_settings_ui.py) checks the helpers against sample output, without Docker, and that `run-x11.sh` runs every case it defines |
 | `ui.py` | Drives the dialog through AT-SPI: combo boxes, buttons, the popup's buttons, output selection, drags |
 | `layout.py` | Reads the layout from `xrandr` and reports overlapping outputs |
 | `xorg-dummy.conf` | The dummy driver with four outputs |

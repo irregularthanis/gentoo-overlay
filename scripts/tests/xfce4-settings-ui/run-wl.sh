@@ -18,6 +18,9 @@ log() { echo "$*" | tee -a "$OUT.txt"; }
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then log "  PASS $d"; else log "  FAIL $d"; fi; }
 info() { log "  INFO $*"; }
 eq() { [[ "$1" == "$2" ]]; }
+# ne <a> <b>: they differ (a case checks that its change took effect before it
+# checks that the change was undone, so an ignored change never passes)
+ne() { [[ "$1" != "$2" ]]; }
 apply() { ui click Apply; sleep 1.5; ui click "'Keep this configuration'"; sleep 1; }
 no_mirror_of() { ! ui tree | grep -q "label: 'Mirror of:'"; }
 # geom <output>: its current mode and position, as WxH+x+y; missing:<output>
@@ -114,7 +117,8 @@ check "B right of them" eq "$(geom HEADLESS-1)" "1920x1080+1920+0"
 OUT=$RES/W8; : > "$OUT.txt"; log "== wl-$V W8"; start
 pair; s=$(layout); info "kept: $s"
 ui output "'Headless output 1'"; sleep .5; ui combo "'Mirror of'" None; sleep .5
-ui click Apply; sleep 1.5; info "changed: $(layout)"
+ui click Apply; sleep 1.5; c=$(layout); info "changed: $c"
+check "Apply changed the layout" ne "$c" "$s"
 ui click "'Restore the previous configuration'"; sleep 3; info "restored: $(layout)"
 check "kept mirror back after Restore" eq "$(layout)" "$s"
 
@@ -123,7 +127,8 @@ check "A's Mirror of shows B" eq "$(mirror_of "Headless output 2")" "$B"
 check "no Mirror displays checkbox" no_checkbox
 
 OUT=$RES/W10; : > "$OUT.txt"; log "== wl-$V W10"; start; pair; s=$(layout)
-ex wlr-randr --output HEADLESS-1 --pos 3600,0; sleep 1; info "moved B by wlr-randr: $(layout)"
+ex wlr-randr --output HEADLESS-1 --pos 3600,0; sleep 1; c=$(layout); info "moved B by wlr-randr: $c"
+check "wlr-randr moved B" ne "$c" "$s"
 ex "pkill -x xfsettingsd; sleep 1; (XFSETTINGSD_DEBUG=displays xfsettingsd --no-daemon >/tmp/xfsettingsd2.log 2>&1 &)"; sleep 4
 info "after restarting xfsettingsd: $(layout)"
 check "xfsettingsd restores the mirror" eq "$(layout)" "$s"
