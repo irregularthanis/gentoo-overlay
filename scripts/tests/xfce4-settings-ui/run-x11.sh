@@ -7,12 +7,23 @@ set -uo pipefail
 cd "$(dirname "$0")" || exit 1
 RES=$PWD/results
 VERSIONS=${1:-stock patched}; shift || true
-CASES=${*:-X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X11 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X23}
+CASES=${*:-X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 X12 X13 X14 X15 X16 X17 X18 X19 X20 X21 X23}
 
 ex() { docker exec xfce4-settings-ui-x11 sh -c ". /tmp/env; cd /t; $*"; }
 ui() { ex python3 ui.py "$@"; }
-geom() { ex python3 layout.py | awk -v o="$1" '$1 == o {print $2}'; }
-overlaps() { ex python3 layout.py | grep '^overlap' || true; }
+# geom <output>: its geometry as WxH+x+y. An output layout.py doesn't list
+# (xrandr failed, the session is gone, or the output has no CRTC) gives
+# missing:<output>, so it never equals another output's geometry, not even
+# another missing one; cut -d+ leaves it whole.
+geom() { ex python3 layout.py | awk -v o="$1" '$1 == o {print $2; f=1} END {if (!f) print "missing:" o}'; }
+# overlaps: layout.py's overlap lines; when it fails or lists no output, a
+# line saying so, so that "no overlap" doesn't pass in a dead session
+overlaps() { local l; l=$(ex python3 layout.py) || { echo "layout.py failed"; return; }
+	[[ -n $l ]] || { echo "no outputs"; return; }; grep '^overlap' <<< "$l" || true; }
+# active <output>: layout.py lists it with a geometry
+active() { [[ $(geom "$1") != missing:* ]]; }
+# apart <output> <output>: both active, and not the same geometry
+apart() { local a b; a=$(geom "$1"); b=$(geom "$2"); [[ $a != missing:* && $b != missing:* && $a != "$b" ]]; }
 apply() { ui click Apply; sleep 1.5; ui click "'Keep this configuration'"; sleep 1; }
 shot() { ex "import -window root /tmp/s.png" && docker cp -q xfce4-settings-ui-x11:/tmp/s.png "$OUT.png" 2>/dev/null || docker cp xfce4-settings-ui-x11:/tmp/s.png "$OUT.png" >/dev/null; }
 log() { echo "$*" | tee -a "$OUT.txt"; }
@@ -22,6 +33,9 @@ check() { # check <description> <command...>
 }
 info() { log "  INFO $*"; }
 eq() { [[ "$1" == "$2" ]]; }
+# ne <a> <b>: they differ (a case checks that its change took effect before it
+# checks that the change was undone, so an ignored change never passes)
+ne() { [[ "$1" != "$2" ]]; }
 # Stock has no "Mirror of"
 has_mirror_of() { [[ $V != stock ]]; }
 # The rework (v2, v3: mirror-all through the per-output mirror): no "Mirror displays" checkbox, mirrored outputs drag
@@ -47,6 +61,7 @@ X1() { has_checkbox || { info "no Mirror displays checkbox: see X14"; return; };
 	ui click "'Mirror displays'"; sleep .5; apply
 	info "mirrored: $(start_layout)"
 	check "all three at one origin" eq "$(geom DUMMY0 | cut -d+ -f2-)$(geom DUMMY1 | cut -d+ -f2-)" "$(geom DUMMY2 | cut -d+ -f2-)$(geom DUMMY2 | cut -d+ -f2-)"
+	check "all three with one size" eq "$(geom DUMMY0 | cut -d+ -f1) $(geom DUMMY1 | cut -d+ -f1)" "$(geom DUMMY2 | cut -d+ -f1) $(geom DUMMY2 | cut -d+ -f1)"
 	ui click "'Mirror displays'"; sleep .5; apply
 	info "extended: $(start_layout)"; shot
 	check "no overlap after unmirroring" eq "$(overlaps)" ""; }
@@ -104,22 +119,18 @@ X9() { # Restore needs a kept configuration: a session's first Apply has none (b
 		ui click "'Mirror displays'"; sleep .5; apply; local s; s=$(start_layout)
 		ui click "'Mirror displays'"; sleep .5
 	fi
-	ui click Apply; sleep 1.5; info "changed: $(start_layout)"
+	ui click Apply; sleep 1.5; local c; c=$(start_layout); info "changed: $c"
+	check "Apply changed the layout" ne "$c" "$s"
 	ui click "'Restore the previous configuration'"; sleep 3; shot
 	info "restored: $(start_layout)"
 	check "kept mirror back after Restore" eq "$(start_layout)" "$s"; }
 X10() { has_mirror_of || { info "needs Mirror of"; return; }; start; make_pair; local s; s=$(start_layout)
-	ex "xrandr --output DUMMY1 --pos 3600x0"; sleep 1; info "moved B by xrandr: $(start_layout)"
+	ex "xrandr --output DUMMY1 --pos 3600x0"; sleep 1; local c; c=$(start_layout); info "moved B by xrandr: $c"
+	check "xrandr moved B" ne "$c" "$s"
 	ex "pkill -x xfsettingsd; sleep 1; (XFSETTINGSD_DEBUG=displays xfsettingsd --no-daemon >/tmp/xfsettingsd2.log 2>&1 &)"; sleep 4
 	check "xfsettingsd restores the mirror" eq "$(start_layout)" "$s"
 	docker exec -d xfce4-settings-ui-x11 sh -c ". /tmp/env; pkill -x xfce4-display-s; while pgrep -x xfce4-display-s >/dev/null; do sleep 0.1; done; exec xfce4-display-settings >/tmp/dialog.log 2>&1"; sleep 4; shot
 	check "reopened dialog: B's Mirror of shows A" eq "$(mirror_of DUMMY1)" "1 - DUMMY0"; }
-X11() { has_mirror_of || { info "needs Mirror of"; return; }; has_checkbox || { info "no Mirror displays checkbox"; return; }; start; make_pair
-	ui click "'Mirror displays'"; sleep .5; apply; info "mirrored: $(start_layout)"
-	check "all three at one origin" eq "$(geom DUMMY0 | cut -d+ -f2-)$(geom DUMMY1 | cut -d+ -f2-)" "$(geom DUMMY2 | cut -d+ -f2-)$(geom DUMMY2 | cut -d+ -f2-)"
-	ui click "'Mirror displays'"; sleep .5; apply; info "extended: $(start_layout)"; shot
-	check "no overlap" eq "$(overlaps)" ""
-	check "B's Mirror of back to None" eq "$(mirror_of DUMMY1)" "None"; }
 hotplug() { # hotplug <Notify value>
 	start; make_pair; ex "xfconf-query -c displays -p /Notify -n -t int -s $1"; info "before: $(start_layout)"
 	# A dummy output connects at its first mode set; switched off at once, it is a
@@ -131,7 +142,7 @@ hotplug() { # hotplug <Notify value>
 	sleep 5; shot; info "after: $(start_layout)"
 	ex "grep -iE 'new output|enabling crtc' /tmp/xfsettingsd.log" | while read -r l; do info "xfsettingsd: $l"; done
 	check "pair still mirrored" eq "$(geom DUMMY1)" "$(geom DUMMY0)"
-	check "new output is active" test -n "$(geom DUMMY3)"
+	check "new output is active" active DUMMY3
 }
 X12() { hotplug 2; local n; n=$(geom DUMMY3)
 	if eq "${n#*+}" "${geom0:=$(geom DUMMY0 | cut -d+ -f2-)}"; then info "new output joined the pair"; else info "new output at ${n#*+}, pair at $geom0"; fi
@@ -180,7 +191,7 @@ hotplug_plain() { # hotplug_plain <primary output or "none">
 	sleep 3; ex "xrandr -q >/dev/null; xrandr --fb 9000x4000"; sleep 5; shot
 	info "after: $(start_layout)"
 	ex "grep -E 'mirrors CRTC|can.t mirror' /tmp/xfsettingsd.log" | while read -r l; do info "xfsettingsd: $l"; done
-	check "new output is active" test -n "$(geom DUMMY3)"; }
+	check "new output is active" active DUMMY3; }
 X18() { hotplug_plain DUMMY1
 	if is_rework; then check "new output mirrors the primary (B)" eq "$(geom DUMMY3)" "$(geom DUMMY1)"
 	else info "new output at $(geom DUMMY3)"; fi; }
@@ -193,7 +204,7 @@ X20() { # the primary has a mode the new output lacks: it falls back to the orig
 	sleep 3; ex "xrandr -q >/dev/null; xrandr --fb 9000x4000"; sleep 5; shot
 	info "after: $(start_layout)"
 	ex "grep -E 'mirrors CRTC|can.t mirror' /tmp/xfsettingsd.log" | while read -r l; do info "xfsettingsd: $l"; done
-	check "new output is active" test -n "$(geom DUMMY3)"
+	check "new output is active" active DUMMY3
 	check "new output at the origin" bash -c "[[ $(geom DUMMY3) == *+0+0 ]]"; }
 
 mkdir -p "$RES"
@@ -217,7 +228,7 @@ X23() { LAYOUT=three start; popup_mirror
 	check "mirrored first" same_origin_and_size
 	press Extend; shot
 	info "after extend: $(start_layout)"
-	check "A and B apart" bash -c "[[ '$(geom DUMMY0)' != '$(geom DUMMY1)' ]]"; }
+	check "A and B apart" apart DUMMY0 DUMMY1; }
 
 for V in $VERSIONS; do
 	mkdir -p "$RES/$V"

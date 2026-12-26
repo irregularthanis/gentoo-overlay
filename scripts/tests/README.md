@@ -53,7 +53,7 @@ The ebuilds themselves are checked by pkgcheck. The workflows are checked by `te
 | Check | [xfce4-settings CI](../../.github/workflows/xfce4-settings-ci.yml) (pushes and pull requests that change it) | [xfce4-settings bump](../../.github/workflows/xfce4-settings-bump.yml) (daily, before opening a pull request) |
 |---|---|---|
 | `test_xfce4_settings_bump.py` | ✅ | ✅ |
-| `test_xfce4_settings_ui.py` (the Wayland UI tests' layout helpers, offline) | ✅ | |
+| `test_xfce4_settings_ui.py` (the UI tests' layout helpers and case list, offline) | ✅ | |
 | `test_xfce4_settings.sh drift` (the ebuild is Gentoo's plus the patch) | ✅ pull requests and manual runs | ✅ |
 | `test_xfce4_settings.sh` build (emerge picks it, build, installed dialog) | ✅ pull requests and manual runs | ✅ starts CI on its pull request |
 | shellcheck (`test_xfce4_settings.sh`, the UI tests' scripts) | ✅ | |
@@ -367,7 +367,7 @@ docker run --rm -v "$PWD:/overlay:ro" docker.io/gentoo/stage3:latest \
 
 ### UI tests
 
-[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`. Wayland covers the same cases as X11 except drags and new displays, which labwc's headless backend can't drive, and case X11, which is stock only and only logged (the checkbox over a partial mirror).
+[`xfce4-settings-ui/`](xfce4-settings-ui/README.md) opens the display settings dialog on virtual displays (Xorg's dummy driver, labwc's headless backend) and drives it through the accessibility bus: mirroring with **Mirror of**, stopping, dragging mirrored groups, restoring, restarting `xfsettingsd`, new displays and the quick-setup popup. Every case runs against the release tarball (`stock`) and the tarball plus the overlay's patch (`patched`). The **UI tests (X11)** and **UI tests (Wayland)** jobs of the xfce4-settings CI run `ci.sh` on pull requests and manual runs, upload logs and screenshots, and fail when a check fails on `patched`. Wayland covers the same cases as X11 except drags and new displays, which labwc's headless backend can't drive.
 
 ## openrgb-plugin-effects
 
