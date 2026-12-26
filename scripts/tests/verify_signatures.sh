@@ -34,7 +34,7 @@ print(b.upstream_urls(cp, pv)[0])
 EOF
 )
 mkdir -p "$WORK/key"
-if ! curl -fsSL -A irregularthanis-overlay-tests -o "$WORK/key.tar.zst" "$key_url" ||
+if ! curl -fsSL --max-time 300 --retry 2 -A irregularthanis-overlay-tests -o "$WORK/key.tar.zst" "$key_url" ||
    ! tar --zstd -xf "$WORK/key.tar.zst" -C "$WORK/key"; then
 	echo "FAIL could not fetch $key_url"; exit 1
 fi

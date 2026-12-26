@@ -9,7 +9,10 @@ cd "$(dirname "$0")" || exit 1
 V=${1:-patched}; RES=$PWD/results/wl-$V; mkdir -p "$RES"
 ex() { docker exec xfce4-settings-ui-wl sh -c ". /tmp/env; cd /t; $*"; }
 ui() { ex python3 ui.py "$@"; }
-pos() { ex wlr-randr | awk -v o="$1" '$1 == o {f=1} f && /Position/ {print $2; exit}'; }
+# pos <output>: its position as x,y. An output wlr-randr doesn't list, or
+# lists without a position (disabled), gives missing:<output>, so it never
+# equals another output's position, not even another missing one.
+pos() { ex wlr-randr | awk -v o="$1" '$1 == o {f=1; next} f && /^[^ ]/ {exit} f && /Position/ {print $2; found=1; exit} END {if (!found) print "missing:" o}'; }
 layout() { ex wlr-randr | grep -E '^[A-Z]|Position' | paste - - | awk '{print $1, $NF}' | tr '\n' ' '; }
 log() { echo "$*" | tee -a "$OUT.txt"; }
 check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then log "  PASS $d"; else log "  FAIL $d"; fi; }
@@ -17,8 +20,9 @@ info() { log "  INFO $*"; }
 eq() { [[ "$1" == "$2" ]]; }
 apply() { ui click Apply; sleep 1.5; ui click "'Keep this configuration'"; sleep 1; }
 no_mirror_of() { ! ui tree | grep -q "label: 'Mirror of:'"; }
-# geom <output>: its current mode and position, as WxH+x+y
-geom() { ex wlr-randr | awk -v o="$1" '$1 == o {f=1; next} f && /^[^ ]/ {exit} f && /current/ {m=$1} f && /Position/ {p=$2} END {sub(",", "+", p); print m "+" p}'; }
+# geom <output>: its current mode and position, as WxH+x+y; missing:<output>
+# as for pos when either is missing (wlr-randr failed, or the output is off)
+geom() { ex wlr-randr | awk -v o="$1" '$1 == o {f=1; next} f && /^[^ ]/ {exit} f && /current/ {m=$1} f && /Position/ {p=$2} END {if (m == "" || p == "") {print "missing:" o; exit} sub(",", "+", p); print m "+" p}'; }
 has_checkbox() { ui state "'Mirror displays'" >/dev/null 2>&1; }
 no_checkbox() { ! has_checkbox; }
 mirror_of() { ui output "'$1'"; sleep .5; ui tree | awk "/label: 'Mirror of:'/{getline; print; exit}" | sed "s/.*combo box: '\(.*\)'/\1/"; }
@@ -30,6 +34,8 @@ reopen() { docker exec -d xfce4-settings-ui-wl sh -c ". /tmp/env; pkill -x xfce4
 # for the layout to change (the popup saves, xfsettingsd applies) and 1 s more
 press() { local before; before=$(layout); ui radio "$1"
 	for _ in $(seq 30); do sleep .5; [[ "$(layout)" != "$before" ]] && break; done; sleep 1; }
+# apart <output> <output>: both listed with a mode and position, and not the same
+apart() { local a b; a=$(geom "$1"); b=$(geom "$2"); [[ $a != missing:* && $b != missing:* && $a != "$b" ]]; }
 same_origin_and_size() { eq "$(geom HEADLESS-1) $(geom HEADLESS-3)" "$(geom HEADLESS-2) $(geom HEADLESS-2)"; }
 
 # W11: mirror all from the quick-setup popup, then extend (X21, X23). Both builds.
@@ -38,7 +44,7 @@ W11() { OUT=$RES/W11; : > "$OUT.txt"; log "== wl-$V W11"; LAYOUT=three start
 	press Mirror; info "after Mirror: $(layout)"
 	check "all three at one origin with one size" same_origin_and_size
 	press Extend; info "after Extend: $(layout)"
-	check "A and B apart" bash -c "[[ '$(geom HEADLESS-1)' != '$(geom HEADLESS-2)' ]]"
+	check "A and B apart" apart HEADLESS-1 HEADLESS-2
 	docker rm -f xfce4-settings-ui-wl >/dev/null; }
 
 if [[ $V == stock ]]; then
@@ -52,7 +58,7 @@ if [[ $V == stock ]]; then
 		ui click "'Mirror displays'"; sleep .5; apply; info "mirrored: $(layout)"
 		check "all three at one origin with one size" same_origin_and_size
 		ui click "'Mirror displays'"; sleep .5; apply; info "extended: $(layout)"
-		check "A and B apart" bash -c "[[ '$(geom HEADLESS-1)' != '$(geom HEADLESS-2)' ]]"
+		check "A and B apart" apart HEADLESS-1 HEADLESS-2
 	else info "no Mirror displays checkbox"; fi
 	docker rm -f xfce4-settings-ui-wl >/dev/null
 	W11

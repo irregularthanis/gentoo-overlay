@@ -17,6 +17,7 @@ on:
       - "scripts/ci-manifest.sh"
       - "scripts/tests/test_xfce4_settings.sh"
       - "scripts/tests/test_xfce4_settings_bump.py"
+      - "scripts/tests/test_xfce4_settings_ui.py"
       - "scripts/tests/xfce4-settings-ui/**"
       - ".github/workflows/xfce4-settings-*.yml"
   pull_request:
@@ -29,6 +30,7 @@ on:
       - "scripts/ci-manifest.sh"
       - "scripts/tests/test_xfce4_settings.sh"
       - "scripts/tests/test_xfce4_settings_bump.py"
+      - "scripts/tests/test_xfce4_settings_ui.py"
       - "scripts/tests/xfce4-settings-ui/**"
       - ".github/workflows/xfce4-settings-*.yml"
   workflow_dispatch:
@@ -38,12 +40,13 @@ permissions:
 
 concurrency:
   group: xfce4-settings-ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   scripts:
     name: Scripts and tool tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
 
@@ -55,6 +58,9 @@ jobs:
       - name: xfce4_settings_bump.py unit tests
         run: python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_bump.py -v
 
+      - name: UI test helpers (offline)
+        run: python3 -m unittest discover -s scripts/tests -p test_xfce4_settings_ui.py -v
+
       - name: shellcheck
         run: shellcheck scripts/tests/test_xfce4_settings.sh
 
@@ -64,6 +70,7 @@ jobs:
   pkgcheck:
     name: pkgcheck
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 

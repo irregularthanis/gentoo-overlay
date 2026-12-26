@@ -132,14 +132,15 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
 **`<package>-ci.yml`:**
 - Path filters: the package, its cache entries, `metadata/layout.conf`, `profiles/**`, its scripts, tests and workflows.
 - Jobs:
-  - Scripts and tool tests: unit tests and shellcheck.
-  - pkgcheck: `pkgcore/pkgcheck-action@v1` with `-k=-MasterPackageClobbered <category>/<package>`. That check flags every package with Gentoo's name, which is the point here; every other check stays on.
+  - Scripts and tool tests: unit tests and shellcheck, `timeout-minutes: 15`.
+  - pkgcheck: `pkgcore/pkgcheck-action@v1` with `-k=-MasterPackageClobbered <category>/<package>`. That check flags every package with Gentoo's name, which is the point here; every other check stays on. `timeout-minutes: 30`.
   - A build job: in the stage3 container, pull requests and manual runs only, one step per phase, with `timeout-minutes`.
-- Top level: `permissions: contents: read`, and `concurrency: {group: <package>-ci-${{ github.ref }}, cancel-in-progress: true}`, so a newer push cancels the older run of the same branch.
+- Top level: `permissions: contents: read`, and `concurrency: {group: <package>-ci-${{ github.ref }}, cancel-in-progress: ${{ github.event_name != 'push' }}}`, so a newer push to a pull request cancels its older run, while every run on `main` completes.
+- Every job sets `timeout-minutes`, the light ones too: a stalled download would otherwise hold a required check for GitHub's six hours. Downloads in scripts and tests use `curl --max-time`.
 
 **`<package>-bump.yml`:**
 - A daily cron at a time no other bump uses.
-- Top level: `permissions: contents: read` and `concurrency: {group: <package>-bump, cancel-in-progress: false}`. The job: `contents`, `pull-requests` and `actions: write`.
+- Top level: `permissions: contents: read` and `concurrency: {group: <package>-bump, cancel-in-progress: false}`. The job: `contents`, `pull-requests` and `actions: write`, and `timeout-minutes: 45`.
 - Steps, in order:
   1. Clone `gentoo-mirror/gentoo`.
   2. Run the script. Start that `run:` block with `set -o pipefail` (see [Pitfalls](#pitfalls)). Then `python3 … | tee bump.log || rc=$?`: exit 3 sets `problems=true`, any other failure stops the job.
