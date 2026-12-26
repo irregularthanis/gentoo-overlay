@@ -114,12 +114,28 @@ class TestWorkflows(unittest.TestCase):
             with self.subTest(workflow=path.name, step="pull request"):
                 pr = [s for s in steps if "peter-evans/create-pull-request" in s]
                 self.assertEqual(len(pr), 1)
-                self.assertIn("draft: ${{ steps.bump.outputs.problems == 'true' }}", pr[0])
+                self.assertIn("draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}", pr[0])
             checks = [s for s in steps if "pkgcore/pkgcheck-action" in s or "python3 -m unittest" in s]
             self.assertTrue(checks, path.name)
             for step in checks:
                 with self.subTest(workflow=path.name, step=step.splitlines()[0]):
                     self.assertIn("continue-on-error: ${{ steps.bump.outputs.problems == 'true' }}", step)
+
+    def test_bump_workflows_turn_an_updated_pull_request_into_a_draft(self):
+        """create-pull-request v8 applies `draft: true` only when it creates the
+        pull request; a later run that updates it with problems would leave it
+        ready for review. `always-true` also turns an open pull request into a
+        draft; `false` never turns a draft back (nothing in v8 does)."""
+        bumps = [p for p in WORKFLOWS if p.name.endswith("-bump.yml")]
+        self.assertTrue(bumps)
+        for path in bumps:
+            values = re.findall(r"(?m)^ +draft: (.*)$", path.read_text())
+            with self.subTest(workflow=path.name):
+                self.assertEqual(len(values), 1)
+                m = re.fullmatch(r"\$\{\{ steps\.bump\.outputs\.problems == 'true' && '([\w-]+)' \|\| '([\w-]+)' \}\}",
+                                 values[0])
+                self.assertTrue(m, values[0])
+                self.assertEqual(m.groups(), ("always-true", "false"))
 
     # The checks the rules for main require (repository ruleset "main")
     REQUIRED_CHECKS = ("Scripts and tool tests", "pkgcheck")

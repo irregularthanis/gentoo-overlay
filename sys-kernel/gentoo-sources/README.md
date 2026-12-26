@@ -118,6 +118,8 @@ A [daily workflow](../../.github/workflows/gentoo-sources-bump.yml) runs [`scrip
 | Removed the last version the overlay carries | **Draft** removing the package. The run fails too |
 | Has only older versions of a series than the one the overlay carries | Nothing retired; the run fails, to be checked by hand |
 
+A bump pull request that is already open is turned into a draft too when a later run finds a problem. A later run without problems leaves it a draft: mark it ready for review by hand.
+
 A version is added only if it is newer than what the overlay carries in its series, or starts a newer series: the overlay never adds older kernels. For a version to add, Portage prepares Gentoo's own ebuild (`ebuild … prepare`: the kernel tarball plus Gentoo's genpatches, exactly as it installs them), and the patch is tried on that tree with no fuzz.
 
 Each pull request also updates the versions in the [package table](../../README.md#packages), the "Current versions" and "Gentoo versions with the fix" lines above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/gentoo-sources-ci.yml) on the pull request. Nothing is merged automatically.

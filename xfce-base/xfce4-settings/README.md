@@ -107,6 +107,8 @@ A [daily workflow](../../.github/workflows/xfce4-settings-bump.yml) runs [`scrip
 | A new version, and the patch doesn't apply | **Draft**, with the patch's output: the patch needs porting. The run fails, so GitHub emails the owner |
 | A new version that already has the change (the patch applies in reverse) | **Draft** removing the package. The run fails too |
 
+A bump pull request that is already open is turned into a draft too when a later run finds a problem. A later run without problems leaves it a draft: mark it ready for review by hand.
+
 Each pull request also updates the version in the [package table](../../README.md#packages), the "Current version" line above and the [Changes](#changes) list. The workflow regenerates the Manifest and metadata cache, checks the ebuild against Gentoo's and runs pkgcheck, then starts the [package's CI](../../.github/workflows/xfce4-settings-ci.yml) on the pull request, which builds it. Nothing is merged automatically.
 
 To run it by hand: `scripts/xfce4_settings_bump.py [--gentoo DIR] [--dry-run]` (default `--gentoo /var/db/repos/gentoo`), then regenerate the Manifest and this package's metadata cache entries as in [AGENTS.md, step 7](../../AGENTS.md#7-manifest-and-metadata-cache). Run plainly, `egencache` regenerates the synced copy in `/var/db/repos/irregularthanis` on a machine with the overlay enabled, not your checkout.

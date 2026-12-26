@@ -73,20 +73,36 @@ KV="${KPV%_p*}-${KPV##*_p}-cachyos-eac"
 # exist in one build. The x86-64-v3 file comes from the ebuild's V3_REPO:
 # for a release CachyOS's x86-64-v3 repository skipped, that is the generic
 # repository, USE=x86-64-v3 installs the generic build, and that gets tested.
+# False only when the mirror answers that the file is gone (404/410). When it
+# can't be checked (a timeout, a 5xx, any other error), the snippet exits 2 and
+# the test stops with an error instead of skipping that build as gone.
 on_mirror() {
+	local rc=0
 	python3 -I - "$OVERLAY/scripts/bump.py" "$KPV" "$1" \
-		"$OVERLAY/sys-kernel/cachyos-eac-kernel-bin/cachyos-eac-kernel-bin-$KPV.ebuild" <<'EOF'
+		"$OVERLAY/sys-kernel/cachyos-eac-kernel-bin/cachyos-eac-kernel-bin-$KPV.ebuild" <<'EOF' || rc=$?
 import importlib.util, sys
 from pathlib import Path
-spec = importlib.util.spec_from_file_location("bump", sys.argv[1])
-bump = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(bump)
-v3_repo = bump.ebuild_v3_repo(Path(sys.argv[4]))
-urls = bump.upstream_urls("sys-kernel/cachyos-eac-kernel-bin", sys.argv[2], v3_repo)
-# [generic, x86-64-v3], or only [generic] when V3_REPO is the generic repository
-want = urls[-1] if sys.argv[3] == "x86-64-v3" else urls[0]
-sys.exit(0 if bump.mirror_has(want) else 1)
+try:
+    spec = importlib.util.spec_from_file_location("bump", sys.argv[1])
+    bump = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bump)
+    v3_repo = bump.ebuild_v3_repo(Path(sys.argv[4]))
+    urls = bump.upstream_urls("sys-kernel/cachyos-eac-kernel-bin", sys.argv[2], v3_repo)
+    # [generic, x86-64-v3], or only [generic] when V3_REPO is the generic repository
+    want = urls[-1] if sys.argv[3] == "x86-64-v3" else urls[0]
+    has = bump.mirror_has(want)
+except Exception as e:  # bump.MirrorError, or anything else that isn't an answer
+    print(f"{type(e).__name__}: {e}", file=sys.stderr)
+    sys.exit(2)
+sys.exit(0 if has else 1)
 EOF
+	case $rc in
+		0|1) return "$rc" ;;
+		*)
+			echo "::error::Could not check CachyOS's mirror for kernel $KPV ($1), exit status $rc; not treating that build as gone"
+			exit 1
+			;;
+	esac
 }
 
 # --- Snapshots ---------------------------------------------------------------
