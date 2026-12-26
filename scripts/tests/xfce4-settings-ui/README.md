@@ -226,7 +226,7 @@ scripts/tests/xfce4-settings-ui/run-x11.sh "stock patched" X6
 scripts/tests/xfce4-settings-ui/run-wl.sh patched
 ```
 
-- Results go to `scripts/tests/xfce4-settings-ui/results/<build>/<case>.txt`, with `.png` screenshots on X11; the tarball goes to `dist/`. Both are ignored by git.
+- Results go to `scripts/tests/xfce4-settings-ui/results/<build>/<case>.txt` on X11, with `.png` screenshots, and to `results/wl-<build>/<case>.txt` on Wayland; the tarball goes to `dist/`. Both are ignored by git.
 - To test another patch against the same release, replace the patch in `xfce-base/xfce4-settings/files/`.
 - Don't edit `run-x11.sh` or `run-wl.sh` while they run: bash reads a script as it runs it.
 - The dialog's process name is cut to 15 characters, so the runners match it as `xfce4-display-s` and wait for it to exit before opening it again.

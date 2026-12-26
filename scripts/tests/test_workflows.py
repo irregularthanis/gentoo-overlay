@@ -276,6 +276,26 @@ class TestWorkflows(unittest.TestCase):
             log.write_text("sys-kernel/cachyos-eac-kernel-bin: 7.3.9_p1 up to date\n")
             self.assertEqual(self.bash(lines + '\nprintf %s "$title"', RUNNER_TEMP=tmp), "")
 
+    def test_gentoo_bump_titles_take_the_version_from_the_note(self):
+        """xfce4-settings and openrgb-plugin-effects title their pull request
+        after the "new version X" note, not after a problem that also says
+        "new version" (a patch to port, a README without a Changes list),
+        which the bump prints after it."""
+        log = ("new version 4.20.3 (Gentoo's 4.20.3, was 4.20.2)\n"
+               "problem: the patch doesn't apply to 4.20.3: port it to the new version "
+               "(files/xfce4-settings-4.20.3-mirror-of.patch is still the 4.20.2 patch)\n"
+               "problem: xfce-base/xfce4-settings/README.md: no '## Changes' list, the new version was not added\n")
+        for name in ("xfce4-settings-bump.yml", "openrgb-plugin-effects-bump.yml"):
+            text = (ROOT / ".github" / "workflows" / name).read_text()
+            lines = [l.strip() for l in text.splitlines() if l.strip().startswith("new=$(grep")]
+            with self.subTest(workflow=name):
+                self.assertEqual(len(lines), 1)
+                with tempfile.TemporaryDirectory() as tmp:
+                    (Path(tmp) / "bump.log").write_text(log)
+                    self.assertEqual(self.bash(lines[0] + '\nprintf %s "$new"', RUNNER_TEMP=tmp), "4.20.3")
+                    (Path(tmp) / "bump.log").write_text(log.split("\n", 1)[1])
+                    self.assertEqual(self.bash(lines[0] + '\nprintf %s "$new"', RUNNER_TEMP=tmp), "")
+
     def test_ci_manifest_refuses_no_package(self):
         """ci-manifest.sh checks its arguments before it changes anything:
         with none, egencache would regenerate every package's entries."""

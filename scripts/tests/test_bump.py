@@ -24,6 +24,13 @@ KEY = "app-crypt/cachyos-eac-signing-key"
 NVIDIA = "x11-drivers/cachyos-eac-nvidia-bin"
 
 
+def newest_ebuild(cp, root=ROOT):
+    """The package's newest ebuild by version, as Portage orders them: as text,
+    7.3.9_p1 would sort above 7.3.10_p1."""
+    pn = cp.split("/")[1]
+    return max((root / cp).glob(f"{pn}-*.ebuild"), key=lambda p: bump.vkey(p.stem[len(pn) + 1:]))
+
+
 def repo_db(packages):
     """A pacman repository database: {name: (version, [depends])}, or
     {name: (version, [depends], build time)}."""
@@ -105,7 +112,7 @@ class VersionMapping(unittest.TestCase):
     def test_sdboot_ebuild_agrees_with_the_mapping(self):
         """The ebuild's own MY_PV gives the file name upstream_urls does."""
         import subprocess
-        eb = max((ROOT / SDBOOT).glob("*.ebuild"))
+        eb = newest_ebuild(SDBOOT)
         lines = [l for l in eb.read_text().splitlines() if l.startswith(("MY_BASE=", "MY_PV="))]
         self.assertEqual(len(lines), 2, lines)
         for v in ("262.2_1-1", "262.3_1-1", "263_1-1", "263_2-3", "263.1_1-1"):
@@ -144,6 +151,24 @@ class VersionMapping(unittest.TestCase):
         self.assertEqual(sorted(pvs, key=bump.vkey), ["7.3.7_p2", "7.3.7_p10", "7.3.10_p1", "7.4.0_p1"])
 
 
+class NewestEbuild(unittest.TestCase):
+    """The ebuild tests source the newest ebuild by version, so they keep
+    testing it once a bump leaves two side by side."""
+
+    def test_picks_by_version_not_by_name(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / KERNEL).mkdir(parents=True)
+        for pv in ("7.3.9_p1", "7.3.10_p1", "7.3.10_p0"):
+            (tmp / KERNEL / f"cachyos-eac-kernel-bin-{pv}.ebuild").touch()
+        self.assertEqual(newest_ebuild(KERNEL, tmp).name, "cachyos-eac-kernel-bin-7.3.10_p1.ebuild")
+        self.assertEqual(max((tmp / KERNEL).glob("*.ebuild")).name, "cachyos-eac-kernel-bin-7.3.9_p1.ebuild")
+
+    def test_no_test_picks_an_ebuild_by_name(self):
+        source = Path(__file__).read_text()
+        self.assertNotRegex(source, r'max\(\(ROOT / \w+\)\.glob\("\*\.ebuild"\)\)')
+
+
 class KernelPostinst(unittest.TestCase):
     """The kernel ebuild's pkg_postinst, run in bash with Portage's helpers
     and the cachyos-eac tool stubbed: when it syncs the EAC entry itself."""
@@ -168,7 +193,7 @@ cachyos-eac() {
                  installed=(), root=""):
         """installed: kernel versions (KV) with a vmlinuz under EROOT"""
         pn = cp.split("/")[1]
-        eb = max((ROOT / cp).glob("*.ebuild"))
+        eb = newest_ebuild(cp)
         pv = eb.stem[len(pn) + 1:]
         eroot = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, eroot)
@@ -279,7 +304,7 @@ class SdbootPostinst(unittest.TestCase):
     """The systemd-boot ebuild's pkg_postinst, with KernelPostinst's stubs."""
 
     def postinst(self, setup=0, root=""):
-        eb = max((ROOT / SDBOOT).glob("*.ebuild"))
+        eb = newest_ebuild(SDBOOT)
         script = KernelPostinst.STUBS + f'source "{eb}"\npkg_postinst\n'
         env = {"PATH": "/usr/bin:/bin", "TOOL_SETUP": str(setup), "ROOT": root}
         return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
@@ -309,7 +334,7 @@ class KernelPrerm(unittest.TestCase):
     def prerm(self, entry_is_kv=True, setup=0, others=(), running=False):
         """others: other EAC kernels (KV) with a vmlinuz under EROOT"""
         pn = KERNEL.split("/")[1]
-        eb = max((ROOT / KERNEL).glob("*.ebuild"))
+        eb = newest_ebuild(KERNEL)
         pv = eb.stem[len(pn) + 1:]
         kv = f"{pv.rsplit('_p', 1)[0]}-{pv.rsplit('_p', 1)[1]}-cachyos-eac"
         eroot = Path(tempfile.mkdtemp())
