@@ -92,6 +92,67 @@ for d in . / .. ../x a/../b a/./b ./a; do
 done
 KERNEL_DIR=""
 
+# --- find_esp, esp_source: automounted ESPs --------------------------------
+
+# A stand-in for findmnt --mountpoint <dir>: MOUNTS_<name> lists the entries
+# for $WORK/mnt/<name>, "FSTYPE SOURCE" per line, in mount order. Like the
+# real findmnt it prints only the first entry with -f, only the columns -o
+# asks for, and fails when nothing is mounted there.
+mkdir -p "$WORK/mnt/auto/EFI" "$WORK/mnt/autofs-only/EFI" "$WORK/mnt/plain/EFI" "$WORK/mnt/twice/EFI" "$WORK/mnt/none/EFI"
+MOUNTS_auto=$'autofs systemd-1\nvfat /dev/nvme0n1p1'   # x-systemd.automount, mounted
+MOUNTS_autofs_only=$'autofs systemd-1'                 # its vfat mount went away
+MOUNTS_plain=$'vfat /dev/sda1'
+MOUNTS_twice=$'vfat /dev/sda1\nvfat /dev/sda1'
+findmnt() {
+	local a first=0 cols="" dir="" var
+	while [[ $# -gt 0 ]]; do
+		case $1 in
+			--mountpoint) dir=$2; shift ;;
+			-*o) [[ $1 == *f* ]] && first=1; cols=$2; shift ;;
+			-*) [[ $1 == *f* ]] && first=1 ;;
+		esac
+		shift
+	done
+	var=MOUNTS_${dir##*/}; var=${var//-/_}
+	[[ -n ${!var:-} ]] || return 1
+	a=${!var}; [[ $first -eq 1 ]] && a=${a%%$'\n'*}
+	case $cols in
+		FSTYPE) awk '{print $1}' <<<"$a" ;;
+		SOURCE) awk '{print $2}' <<<"$a" ;;
+		*) echo "$a" ;;
+	esac
+}
+esp_in() ( # esp_in <name>...: find_esp with ESP_PATHS set to those mount points
+	ESP_PATHS=(); for a in "$@"; do ESP_PATHS+=("$WORK/mnt/$a"); done
+	ESP=""
+	r=$(find_esp 2>/dev/null) || exit 1
+	echo "${r##*/}"
+)
+expect_eq "find_esp: finds an automounted ESP (autofs listed first)" "auto" "$(esp_in auto)"
+expect_eq "find_esp: finds a plainly mounted ESP" "plain" "$(esp_in plain)"
+expect_eq "find_esp: an ESP mounted twice on one mount point" "twice" "$(esp_in twice)"
+expect_eq "find_esp: skips an autofs entry with nothing on it" "plain" "$(esp_in autofs-only plain)"
+expect_fail "find_esp: fails with only an autofs entry" esp_in autofs-only
+expect_fail "find_esp: fails when nothing is mounted" esp_in none
+expect_eq "esp_source: the vfat device under the autofs entry" "/dev/nvme0n1p1" "$(esp_source "$WORK/mnt/auto")"
+expect_eq "esp_source: empty when nothing is mounted" "" "$(esp_source "$WORK/mnt/none")"
+source_under_set_e() ( # an assignment from esp_source, with set -e as the tool runs
+	set -e
+	s=$(esp_source "$WORK/mnt/none")
+	echo "reached${s}"
+)
+expect_eq "esp_source: nothing mounted is not an error under set -e" "reached" "$(source_under_set_e)"
+set_up_in() ( # is_set_up with the ESP at $WORK/mnt/<name>
+	ESP_PATHS=("$WORK/mnt/$1"); ESP=""
+	firmware_entry() { echo 0007; }
+	is_set_up
+)
+mkdir -p "$WORK/mnt/auto/loader/entries"; : > "$WORK/mnt/auto/loader/entries/cachyos-eac.conf"
+expect_rc "is-set-up: 0 with the entry on an automounted ESP" 0 set_up_in auto
+expect_rc "is-set-up: 2 when the firmware entry exists and only autofs is there" 2 set_up_in autofs-only
+unset -f findmnt
+ESP=""
+
 # --- entry_kv, has_nvidia, nvidia_guard ----------------------------------
 
 FAKE=$WORK/fake

@@ -69,3 +69,25 @@ pkg_postinst() {
 		ewarn "  echo 'app-admin/cachyos-eac-tools -systemd' >> /etc/portage/package.use/cachyos-eac"
 	fi
 }
+
+pkg_prerm() {
+	# Only when the tools go away, not on an update or reinstall
+	[[ -n ${REPLACED_BY_VERSION} ]] && return
+	# The EAC entry belongs to the system this runs on, not to ROOT
+	[[ -z ${ROOT} ]] || return 0
+
+	command -v cachyos-eac >/dev/null || return 0
+
+	local rc=0
+	cachyos-eac is-set-up >/dev/null 2>&1 || rc=$?
+	case ${rc} in
+		0|2)
+			# The firmware entry and the files on the ESP stay, and nothing
+			# can remove them once this package and its command are gone
+			ewarn "The EAC boot entry is still set up. Removing cachyos-eac-tools leaves"
+			ewarn "its firmware boot entry and its files on the ESP behind. To remove"
+			ewarn "them too, reinstall it and run, with the ESP mounted:"
+			ewarn "  emerge -1 app-admin/cachyos-eac-tools && cachyos-eac remove"
+			;;
+	esac
+}
