@@ -85,6 +85,7 @@ The kernel would still update on its own, and the EAC entry would move to a kern
   ```
 
 - **`cachyos-eac sync`** (tools 0.9 and newer) refuses to move the entry from a kernel with NVIDIA modules to one without. It keeps the current kernel and says which package to install. `cachyos-eac status` shows the same as a warning.
+- **An older version rebuilt** (a USE change with two versions installed): when the EAC entry already boots a newer installed kernel, it is kept, and the message says how to switch by hand.
 
 **Reinstalling the kernel at the same version** (`emerge --oneshot =sys-kernel/cachyos-eac-kernel-bin-<version>`) doesn't reinstall this package. The kernel then syncs the EAC entry itself and asks you to reinstall this package as well, so the modules match the kernel build. The build can change at the same version, when the overlay switches a release whose x86-64-v3 build CachyOS deleted to the generic one:
 
