@@ -8,6 +8,7 @@ draft pull request and fail the run; without pipefail neither happens.
 """
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -15,6 +16,23 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+
+# Package groups: each has <group>-ci.yml, <group>-bump.yml and one CI test
+# script that sets up Portage. When a group is retired (AGENTS.md, "Retiring a
+# package"), its packages go and the tests below expect its files to go too.
+GROUPS = {
+    "cachyos-eac": (("app-admin/cachyos-eac-tools", "app-crypt/cachyos-eac-signing-key",
+                     "sys-boot/systemd-boot-cachyos-signed-bin", "sys-kernel/cachyos-eac-kernel-bin",
+                     "x11-drivers/cachyos-eac-nvidia-bin"), "test_install.sh"),
+    "gentoo-sources": (("sys-kernel/gentoo-sources",), "test_gentoo_sources.sh"),
+    "openrgb-plugin-effects": (("app-misc/openrgb-plugin-effects",), "test_openrgb_plugin_effects.sh"),
+    "xfce4-settings": (("xfce-base/xfce4-settings",), "test_xfce4_settings.sh"),
+}
+
+
+def present_groups():
+    """The groups with at least one package still in the overlay."""
+    return sorted(g for g, (pkgs, _) in GROUPS.items() if any((ROOT / cp).is_dir() for cp in pkgs))
 
 
 def run_blocks(text):
@@ -194,7 +212,8 @@ class TestWorkflows(unittest.TestCase):
         run full builds side by side. Runs on main (push) are never
         cancelled: two quick merges each get their run."""
         cis = [p for p in WORKFLOWS if p.name.endswith("-ci.yml")]
-        self.assertGreaterEqual(len(cis), 6)
+        self.assertEqual(sorted(p.name for p in cis),
+                         sorted([f"{g}-ci.yml" for g in present_groups()] + ["repo-ci.yml", "workflows-ci.yml"]))
         for path in cis:
             with self.subTest(workflow=path.name):
                 text = path.read_text()
@@ -221,7 +240,7 @@ class TestWorkflows(unittest.TestCase):
         emerge forces quiet builds with --jobs, so none sets it there."""
         scripts = [p for p in sorted((ROOT / "scripts" / "tests").glob("test_*.sh"))
                    if "EMERGE_DEFAULT_OPTS" in p.read_text()]
-        self.assertEqual(len(scripts), 4, [p.name for p in scripts])
+        self.assertEqual(sorted(p.name for p in scripts), sorted(GROUPS[g][1] for g in present_groups()))
         for path in scripts:
             opts = re.findall(r'^\s*EMERGE_DEFAULT_OPTS="(.*)"$', path.read_text(), re.M)
             with self.subTest(script=path.name):
@@ -244,6 +263,8 @@ class TestWorkflows(unittest.TestCase):
                 self.assertIn('>> "$GITHUB_STEP_SUMMARY"', summary[0])
 
     def cachyos_bump_lines(self, pattern):
+        if "cachyos-eac" not in present_groups():
+            self.skipTest("cachyos-eac retired")
         text = (ROOT / ".github" / "workflows" / "cachyos-eac-bump.yml").read_text()
         lines = [l.strip() for l in text.splitlines() if re.match(pattern, l.strip())]
         self.assertTrue(lines, pattern)
@@ -285,7 +306,12 @@ class TestWorkflows(unittest.TestCase):
                "problem: the patch doesn't apply to 4.20.3: port it to the new version "
                "(files/xfce4-settings-4.20.3-mirror-of.patch is still the 4.20.2 patch)\n"
                "problem: xfce-base/xfce4-settings/README.md: no '## Changes' list, the new version was not added\n")
-        for name in ("xfce4-settings-bump.yml", "openrgb-plugin-effects-bump.yml"):
+        for group in ("xfce4-settings", "openrgb-plugin-effects"):
+            name = f"{group}-bump.yml"
+            if group not in present_groups():
+                # Retired: its workflow went with it
+                self.assertFalse((ROOT / ".github" / "workflows" / name).exists(), name)
+                continue
             text = (ROOT / ".github" / "workflows" / name).read_text()
             lines = [l.strip() for l in text.splitlines() if l.strip().startswith("new=$(grep")]
             with self.subTest(workflow=name):
@@ -326,13 +352,12 @@ class TestWorkflows(unittest.TestCase):
         """Every job of every workflow sets timeout-minutes, the light ones
         (script tests, pkgcheck, bump jobs) too: a stalled download would
         otherwise hold a required check for GitHub's six hours."""
-        count = 0
         for path in WORKFLOWS:
-            for name, (_, _, body) in jobs(path.read_text()).items():
-                count += 1
+            found = jobs(path.read_text())
+            self.assertTrue(found, f"no job found in {path.name}")
+            for name, (_, _, body) in found.items():
                 with self.subTest(workflow=path.name, job=name):
                     self.assertRegex(body, r"(?m)^    timeout-minutes: \d+$")
-        self.assertGreaterEqual(count, 18)
 
     def test_test_downloads_have_a_time_limit(self):
         """Every curl in the scripts and their tests sets --max-time."""
@@ -349,6 +374,161 @@ class TestWorkflows(unittest.TestCase):
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"
         self.assertEqual(run_blocks(text), [(5, "          echo 1\n\n          echo 2"), (10, "          echo 3")])
+
+
+    def test_every_package_belongs_to_a_group(self):
+        """GROUPS lists every package, so the tests above expect its
+        workflows and CI script, and drop them when it is retired."""
+        packages = {f"{p.parent.parent.name}/{p.parent.name}" for p in ROOT.glob("*/*/*.ebuild")}
+        grouped = {cp for pkgs, _ in GROUPS.values() for cp in pkgs}
+        self.assertTrue(packages)
+        self.assertEqual(packages - grouped, set())
+
+    def test_each_group_has_its_workflows_and_ci_script(self):
+        """A group in the overlay has its CI and bump workflows and its CI
+        test script; a retired one has none of them left."""
+        for group, (_, script) in GROUPS.items():
+            files = [ROOT / ".github" / "workflows" / f"{group}-ci.yml",
+                     ROOT / ".github" / "workflows" / f"{group}-bump.yml",
+                     ROOT / "scripts" / "tests" / script]
+            with self.subTest(group=group):
+                want = group in present_groups()
+                self.assertEqual([f.exists() for f in files], [want] * len(files))
+
+    def test_paths_the_workflows_use_exist(self):
+        """Every scripts/ path a workflow names (a step it runs, a path filter)
+        exists, so retiring a package can't leave a step behind that fails
+        (Repository CI's shellcheck of a removed directory, for example).
+        Output paths (results/) are made by the run."""
+        for path in WORKFLOWS:
+            for ref in sorted(set(re.findall(r"scripts/[A-Za-z0-9_./*-]+", path.read_text()))):
+                if "/results" in ref:
+                    continue
+                with self.subTest(workflow=path.name, path=ref):
+                    pattern = ref.rstrip("/")
+                    if "*" in pattern:
+                        self.assertTrue(list(ROOT.glob(pattern)), f"{ref} matches nothing")
+                    else:
+                        self.assertTrue((ROOT / pattern).exists(), f"{ref} is missing")
+
+    def test_bump_workflows_leave_hand_commits_alone(self):
+        """Before create-pull-request resets its branch, every bump workflow
+        runs bump-branch-check.sh on the same branch, and only opens or
+        updates the pull request when the check allows it."""
+        mode = subprocess.run(["git", "ls-files", "-s", "scripts/bump-branch-check.sh"], cwd=ROOT,
+                              capture_output=True, text=True, check=True).stdout.split(" ", 1)[0]
+        self.assertEqual(mode, "100755", "the workflows run it as a command")
+        bumps = [p for p in WORKFLOWS if p.name.endswith("-bump.yml")]
+        self.assertTrue(bumps)
+        for path in bumps:
+            steps = re.split(r"\n      - ", path.read_text())
+            with self.subTest(workflow=path.name):
+                check = [i for i, s in enumerate(steps) if s.startswith("name: Hand-made commits on the pull request branch\n")]
+                pr = [i for i, s in enumerate(steps) if s.startswith("name: Open or update the pull request\n")]
+                self.assertEqual((len(check), len(pr)), (1, 1))
+                self.assertLess(check[0], pr[0])
+                branch = re.search(r"(?m)^          branch: (\S+)$", steps[pr[0]]).group(1)
+                self.assertIn(f"scripts/bump-branch-check.sh {branch} ", steps[check[0]])
+                self.assertIn("        id: branch\n", steps[check[0]])
+                self.assertIn("&& steps.branch.outputs.update == 'true'\n", steps[pr[0]])
+                self.assertIn('>> "$GITHUB_STEP_SUMMARY"', steps[check[0]])
+                self.assertIn("::warning::", steps[check[0]])
+
+
+class BumpBranchCheck(unittest.TestCase):
+    """scripts/bump-branch-check.sh against a temporary origin and a shallow
+    clone of it, as actions/checkout leaves the workflow's."""
+
+    BOT = ("github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com")
+    OWNER = ("irregularthanis", "343663069+irregularthanis@users.noreply.github.com")
+    WEB = ("GitHub", "noreply@github.com")
+
+    def git(self, cwd, *args, committer=OWNER):
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "GIT_CONFIG_NOSYSTEM": "1",
+               "GIT_AUTHOR_NAME": self.OWNER[0], "GIT_AUTHOR_EMAIL": self.OWNER[1],
+               "GIT_COMMITTER_NAME": committer[0], "GIT_COMMITTER_EMAIL": committer[1]}
+        return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=True).stdout
+
+    def commit(self, name, committer=OWNER):
+        (self.work / name).write_text(name)
+        self.git(self.work, "add", name)
+        self.git(self.work, "commit", "-qm", f"add {name}", committer=committer)
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.origin = self.tmp / "origin.git"
+        self.work = self.tmp / "work"
+        self.git(self.tmp, "init", "-q", "--bare", "-b", "main", str(self.origin))
+        self.git(self.tmp, "clone", "-q", str(self.origin), str(self.work))
+        self.git(self.work, "checkout", "-qb", "main")
+        for n in range(3):
+            self.commit(f"main{n}")
+        self.git(self.work, "push", "-q", "origin", "main")
+
+    def bump_branch(self, *committers):
+        """Push bump/pkg: commits on main by the given committers."""
+        self.git(self.work, "checkout", "-qb", "bump/pkg", "main")
+        for n, c in enumerate(committers):
+            self.commit(f"bump{n}", committer=c)
+        self.git(self.work, "push", "-q", "origin", "bump/pkg")
+        self.git(self.work, "checkout", "-q", "main")
+
+    def check(self, *args):
+        """Run the check in a shallow clone, like the workflow's checkout."""
+        run = self.tmp / "run"
+        if not run.exists():
+            self.git(self.tmp, "clone", "-q", "--depth", "1", "--branch", "main",
+                     f"file://{self.origin}", str(run))
+        env = {"PATH": os.environ["PATH"], "HOME": str(self.tmp), "GIT_CONFIG_NOSYSTEM": "1"}
+        return subprocess.run(["bash", str(ROOT / "scripts" / "bump-branch-check.sh"), *args],
+                              cwd=run, env=env, capture_output=True, text=True)
+
+    def test_no_branch_may_be_created(self):
+        r = self.check("bump/pkg")
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_bot_commits_may_be_replaced(self):
+        self.bump_branch(self.BOT, self.BOT)
+        r = self.check("bump/pkg")
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_a_hand_commit_keeps_the_branch(self):
+        self.bump_branch(self.BOT, self.OWNER)
+        r = self.check("bump/pkg")
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertEqual(r.stdout.splitlines()[0].split(" ", 1)[1], "irregularthanis: add bump1")
+        self.assertEqual(len(r.stdout.splitlines()), 1)
+
+    def test_a_commit_made_on_github_keeps_the_branch(self):
+        """An edit on github.com is committed by GitHub, with one parent."""
+        self.bump_branch(self.BOT, self.WEB)
+        self.assertEqual(self.check("bump/pkg").returncode, 1)
+
+    def test_an_update_branch_merge_may_be_replaced(self):
+        """GitHub's "Update branch" merges main in, committed by GitHub."""
+        self.bump_branch(self.BOT)
+        self.commit("main3")
+        self.git(self.work, "push", "-q", "origin", "main")
+        self.git(self.work, "checkout", "-q", "bump/pkg")
+        self.git(self.work, "merge", "-q", "--no-ff", "-m", "Merge branch 'main' into bump/pkg", "main",
+                 committer=self.WEB)
+        self.git(self.work, "push", "-q", "origin", "bump/pkg")
+        self.git(self.work, "checkout", "-q", "main")
+        r = self.check("bump/pkg")
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_a_branch_already_merged_may_be_replaced(self):
+        """A branch with nothing main doesn't have (merged, left undeleted)."""
+        self.bump_branch(self.OWNER)
+        self.git(self.work, "merge", "-q", "bump/pkg")
+        self.git(self.work, "push", "-q", "origin", "main")
+        r = self.check("bump/pkg")
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+
+    def test_usage(self):
+        self.assertEqual(self.check().returncode, 2)
+        self.assertEqual(self.check("a", "b", "c").returncode, 2)
 
 
 if __name__ == "__main__":

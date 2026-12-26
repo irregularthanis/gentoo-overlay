@@ -193,8 +193,32 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Open or update the pull request
+      # create-pull-request resets its branch to this run's commit; leave it
+      # alone when someone else has committed to it (a ported patch, a
+      # retirement), so that work isn't lost
+      - name: Hand-made commits on the pull request branch
         if: steps.changes.outputs.changed == 'true'
+        id: branch
+        run: |
+          rc=0
+          scripts/bump-branch-check.sh bump/cachyos > "$RUNNER_TEMP/hand-commits.txt" || rc=$?
+          case $rc in
+            0) echo "update=true" >> "$GITHUB_OUTPUT" ;;
+            1)
+              echo "update=false" >> "$GITHUB_OUTPUT"
+              echo "::warning::bump/cachyos has commits not made by this workflow, so this run left it and its pull request alone. Merge or close the pull request; the next run after that starts again from main."
+              {
+                echo
+                echo "**bump/cachyos has commits not made by this workflow, so this run left it alone:**"
+                echo
+                sed 's/^/- /' "$RUNNER_TEMP/hand-commits.txt"
+              } >> "$GITHUB_STEP_SUMMARY"
+              ;;
+            *) exit "$rc" ;;
+          esac
+
+      - name: Open or update the pull request
+        if: steps.changes.outputs.changed == 'true' && steps.branch.outputs.update == 'true'
         id: pr
         uses: peter-evans/create-pull-request@v8
         with:

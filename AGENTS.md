@@ -147,9 +147,10 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
   3. A `Run summary` step with `if: always()`, copying the script's `--summary` file to `$GITHUB_STEP_SUMMARY`, so a problem that changes no file is still visible on the run page.
   4. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container. It refuses to run with no package, because `egencache` would then regenerate every package's entries; skip the step when there is nothing to update.
   5. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens. The pull request text then says they were allowed to fail, not that they passed.
-  6. Open the pull request with `peter-evans/create-pull-request@v8`, with `draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}`. Plain `true` applies only when the pull request is created, so an open bump pull request that a later run finds problems in would stay ready for review; `always-true` turns it into a draft. `false` leaves a draft as it is.
-  7. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
-  8. Fail the run when there were problems.
+  6. Check the pull request branch with `scripts/bump-branch-check.sh bump/<package>` (step `id: branch`). create-pull-request resets the branch to the run's commit, so when someone else has committed to it (a patch ported by hand, a retirement's removals), the check exits 1, and the step sets `update=false`, warns and lists those commits in the run summary. Open or update the pull request only with `steps.branch.outputs.update == 'true'`.
+  7. Open the pull request with `peter-evans/create-pull-request@v8`, with `draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}`. Plain `true` applies only when the pull request is created, so an open bump pull request that a later run finds problems in would stay ready for review; `always-true` turns it into a draft. `false` leaves a draft as it is.
+  8. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
+  9. Fail the run when there were problems.
 
 Don't use YAML anchors. [Workflows CI](.github/workflows/workflows-ci.yml) checks the pipefail rule for every workflow.
 
@@ -201,8 +202,14 @@ When a release that Gentoo ships already has the fix, the bump script finds the 
 
 - `.github/workflows/<package>-ci.yml` and `<package>-bump.yml`
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`
+- For xfce4-settings, also its UI tests: `scripts/tests/xfce4-settings-ui/`, `scripts/tests/test_xfce4_settings_ui.py` and the UI shellcheck step in [repo-ci.yml](.github/workflows/repo-ci.yml)
+- Anything else a workflow still names under `scripts/` for the package: `test_workflows.py` fails on a path that no longer exists
 - The package's row in the Maintenance table in [README.md](README.md), and its sections, table, commands and pkgcheck exception in [scripts/tests/README.md](scripts/tests/README.md)
 - Any link to the package's README elsewhere
+
+The tests in `scripts/tests/test_workflows.py` expect each package group's workflows and CI script from the packages present (`GROUPS`), so they need no edit, but they fail while any of the files above is left. Run `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` before pushing.
+
+The daily bump run leaves the branch alone once it has a commit not made by the workflow (`scripts/bump-branch-check.sh`): it warns on the run and in its summary instead of resetting the branch, so the removals, or a patch ported by hand, are kept. While it does, the pull request is no longer updated or turned into a draft, so merge or close it once it's done; the run after that starts again from main.
 
 The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which the bump workflow starts on it. After pushing the removals, start it again with `gh workflow run repo-ci.yml --ref bump/<package>`, so that it checks the final state.
 
