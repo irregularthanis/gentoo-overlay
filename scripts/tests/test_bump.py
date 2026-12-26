@@ -430,6 +430,76 @@ class MirrorHas(unittest.TestCase):
                 bump.mirror_has(self.URL)
 
 
+class InstallTestMirrorProbe(unittest.TestCase):
+    """test_install.sh's on_mirror decides which kernel builds Install and
+    remove tests. Only an answer that the file is gone skips a build; when the
+    mirror can't be checked (a timeout, a 5xx, a broken bump.py), the test stops
+    with an error instead of passing without testing that build. The function
+    is taken from the script and run with a stand-in bump.py; nothing else of
+    the script runs."""
+
+    STUB = """
+import os
+class MirrorError(Exception):
+    pass
+def ebuild_v3_repo(path):
+    return "x86_64_v3/cachyos-v3"
+def upstream_urls(cp, pv, v3_repo):
+    if os.environ["MODE"] == "broken":
+        raise ValueError("cannot read the ebuild")
+    return ["https://mirror.example/generic.pkg.tar.zst", "https://mirror.example/v3.pkg.tar.zst"]
+def mirror_has(url):
+    print("asked " + url)
+    mode = os.environ["MODE"]
+    if mode == "error":
+        raise MirrorError(url + ": HTTP 503")
+    return mode == "has"
+"""
+
+    @classmethod
+    def setUpClass(cls):
+        text = (ROOT / "scripts" / "tests" / "test_install.sh").read_text()
+        start = text.index("\non_mirror() {\n") + 1
+        cls.function = text[start:text.index("\n}\n", start) + 3]
+
+    def probe(self, mode, variant="x86-64-v3"):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "scripts").mkdir()
+            (Path(tmp) / "scripts" / "bump.py").write_text(self.STUB)
+            script = (f"set -euo pipefail\nKPV=7.3.9_p1 OVERLAY={tmp}\n{self.function}\n"
+                      f"if on_mirror {variant}; then echo result=on; else echo result=gone; fi\n")
+            return subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+                                  env={"PATH": "/usr/bin:/bin", "MODE": mode})
+
+    def test_on_the_mirror(self):
+        r = self.probe("has")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("asked https://mirror.example/v3.pkg.tar.zst", r.stdout)
+        self.assertIn("result=on", r.stdout)
+
+    def test_generic_asks_for_the_generic_file(self):
+        r = self.probe("has", "generic")
+        self.assertIn("asked https://mirror.example/generic.pkg.tar.zst", r.stdout)
+
+    def test_gone_from_the_mirror(self):
+        r = self.probe("gone")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("result=gone", r.stdout)
+
+    def test_mirror_error_stops_the_test(self):
+        r = self.probe("error")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("result=", r.stdout)
+        self.assertIn("::error::Could not check CachyOS's mirror", r.stdout)
+        self.assertIn("MirrorError", r.stderr)
+
+    def test_broken_bump_script_stops_the_test(self):
+        r = self.probe("broken")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn("result=", r.stdout)
+        self.assertIn("ValueError", r.stderr)
+
+
 class OverlayCase(unittest.TestCase):
     """Runs main() against a temporary copy of the overlay."""
 

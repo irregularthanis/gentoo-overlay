@@ -543,7 +543,7 @@ The workflow then regenerates the Manifests and metadata cache in a Gentoo conta
 - the NVIDIA package's README has no `nvidia-drivers` versions table or kernel line to update;
 - a new version maps to an ebuild version that sorts below the newest one the overlay has, so Portage would never install it.
 
-A complete release still gets its pull request first, as a draft. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
+A complete release still gets its pull request first, as a draft; a bump pull request that is already open is turned into one. A later run without problems leaves it a draft: mark it ready for review by hand. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
 
 **By hand:** `scripts/bump.py [--dry-run] [--prune]` adds ebuilds for new releases. `--prune` removes ebuilds whose package files CachyOS no longer serves, but never the newest one, and stops on any mirror error instead of treating it as "file gone". Then regenerate the Manifest and the package's metadata cache entries as in [AGENTS.md, step 7](../../AGENTS.md#7-manifest-and-metadata-cache): run plainly, `egencache` regenerates the synced copy in `/var/db/repos/irregularthanis` on a machine with the overlay enabled, not your checkout.
 

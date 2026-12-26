@@ -203,7 +203,10 @@ jobs:
           commit-message: ${{ steps.text.outputs.title }}
           title: ${{ steps.text.outputs.title }}
           body: ${{ steps.text.outputs.body }}
-          draft: ${{ steps.bump.outputs.problems == 'true' }}
+          # always-true: also turn an open pull request into a draft when a later run
+          # finds problems (plain true applies only when the pull request is created);
+          # false leaves an existing draft as it is
+          draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}
 
       # GitHub doesn't start workflows for pull requests opened with the
       # workflow's own token, but it does allow starting one by hand. CI then

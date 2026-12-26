@@ -101,7 +101,7 @@ What every bump script does, compared with Gentoo's chosen ebuild:
 | New version already has the fix (patch applies in reverse) | Package, its cache entries and its README table row removed; exit status 3. A package keeping several versions instead doesn't add it, records it, and is removed only when Gentoo removes the last version it carries |
 | Gentoo removed a version (packages keeping several versions) | That version retired with its patch and cache entry |
 
-Exit status 3 means "needs attention". The workflow then opens a **draft** pull request and fails the run, so GitHub emails the owner. Apply patches the way Portage does: Gentoo's patches with `patch`'s default fuzz, as `eapply` does, then ours with `--fuzz=0`, always with `--force` and never `--batch` (see [Pitfalls](#pitfalls)). Unless `--dry-run` is given, the script updates the docs: the README table row, the "Current version" line and the Changes list. Removing an old version also removes its metadata cache entry, and only that entry.
+Exit status 3 means "needs attention". The workflow then opens a **draft** pull request, or turns its open one into a draft, and fails the run, so GitHub emails the owner. Apply patches the way Portage does: Gentoo's patches with `patch`'s default fuzz, as `eapply` does, then ours with `--fuzz=0`, always with `--force` and never `--batch` (see [Pitfalls](#pitfalls)). Unless `--dry-run` is given, the script updates the docs: the README table row, the "Current version" line and the Changes list. Removing an old version also removes its metadata cache entry, and only that entry.
 
 ### 4. Unit tests for the bump script
 
@@ -147,7 +147,7 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
   3. A `Run summary` step with `if: always()`, copying the script's `--summary` file to `$GITHUB_STEP_SUMMARY`, so a problem that changes no file is still visible on the run page.
   4. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container. It refuses to run with no package, because `egencache` would then regenerate every package's entries; skip the step when there is nothing to update.
   5. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens. The pull request text then says they were allowed to fail, not that they passed.
-  6. Open the pull request with `peter-evans/create-pull-request@v8`, `draft: problems`.
+  6. Open the pull request with `peter-evans/create-pull-request@v8`, with `draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}`. Plain `true` applies only when the pull request is created, so an open bump pull request that a later run finds problems in would stay ready for review; `always-true` turns it into a draft. `false` leaves a draft as it is.
   7. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
   8. Fail the run when there were problems.
 
