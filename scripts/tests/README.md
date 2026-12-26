@@ -139,6 +139,7 @@ Offline unit tests for `scripts/bump.py`. A fake mirror stands in for `mirror.ca
 | NVIDIA `pkg_postinst` | The same stubs: it syncs the EAC entry when set up, asks to mount the ESP when it isn't mounted, points to the guide before setup, keeps an entry on a newer installed kernel, and leaves the entry alone with `ROOT` set |
 | Docs and summary | After a new release, the README's package table and the NVIDIA README's `nvidia-drivers` versions and kernel line show the new versions; nothing changes with `--dry-run` or on a second run; a missing table row or versions table is a problem; `--summary` writes the old and new version of each package with notes (x86-64-v3 fallback, removed versions, required `nvidia-drivers`) and lists the problems |
 | Health checks | A package whose newest ebuild's files are gone, a release still incomplete more than `STUCK_DAYS` after its build date (including a dropped NVIDIA variant), and a package missing from the repository database are reported as problems, and the script exits with status 3; a new release replacing a gone one, a recently built incomplete release and a `--dry-run` that would add a release report nothing; a systemd-boot version that doesn't map back (`264-1`, `263.1-1`: not `<systemd version>_<n>-<release>`) is a problem, exit status 3, not a crash; a new NVIDIA ebuild whose module package has no exact `nvidia-utils=`/`nvidia-580xx-utils=` dependency (it keeps the previous pin) or is at another version than the kernel is a problem, while the same on an ebuild that is only checked is just logged |
+| Documented problems | The kernel README's "When something is wrong" list and the bump workflow's step 5 in [Checks in the CachyOS bump workflow](#checks-in-the-cachyos-bump-workflow) each name every kind of problem `bump.py` reports, one entry per kind; a new `problem()` call fails the test until both lists and the test's table of kinds name it |
 
 The tests run `main()` against a temporary copy of the overlay's packages, so they also check the real ebuild files.
 
@@ -315,7 +316,10 @@ Before it opens a pull request, the bump workflow:
    - **No installable version:** a package's newest ebuild has files the mirror no longer serves. Portage picks the newest version, so the package can't be installed.
    - **Stuck release:** a release still incomplete on the mirror more than `STUCK_DAYS` (3) days after CachyOS built it, from the build date in the repository database. Its files are probably never coming, for example because a repository skipped the release or CachyOS dropped or renamed an NVIDIA variant.
    - **Missing package:** a package isn't in CachyOS's repository database any more.
+   - **systemd-boot version:** CachyOS's systemd-boot version isn't of the form `<systemd version>_<n>-<release>`, which the ebuild's version is mapped from.
    - **NVIDIA versions:** a new NVIDIA ebuild can't take `NV_OPEN_VER` or `NV_580_VER` from its module package: the package has no exact `nvidia-utils=` (`nvidia-580xx-utils=`) dependency, or it is at another version than the kernel. The ebuild would otherwise keep the previous release's exact `nvidia-drivers` pin.
+   - **Package table:** the [package table](../../README.md#packages) has no row for a package, so its version wasn't updated.
+   - **NVIDIA versions table:** the NVIDIA package's README has no `nvidia-drivers` versions table or kernel line to update.
 
    Each problem is shown as an error annotation on the run, and GitHub emails failed scheduled runs. Until 2026-12-10 these only showed in the log, and the overlay was left with no installable kernel for days while every run passed.
 

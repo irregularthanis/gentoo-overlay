@@ -1,8 +1,11 @@
 name: Workflows CI
 
-# Checks the workflows themselves, for every package group: steps that record
-# a script's exit status through a pipe must set pipefail. Runs when a
-# workflow or this test changes.
+# Checks the workflows themselves, for every package group, with
+# scripts/tests/test_workflows.py: pipefail where a step records a script's
+# exit status through a pipe, the required checks, concurrency, timeouts,
+# full build output, the bump workflows' pull request and summary steps,
+# and the scripts the workflows and docs run (modes, arguments, download
+# time limits). Runs when a workflow or this test changes.
 
 on:
   push:
