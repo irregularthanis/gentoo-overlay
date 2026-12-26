@@ -159,9 +159,13 @@ class NewestEbuild(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
         (tmp / KERNEL).mkdir(parents=True)
+        # Made-up empty ebuilds in a temporary directory, not the overlay's:
+        # they never go out of date. 9 against 10 is where text and version
+        # order disagree, and _p0 checks that the revision counts too.
         for pv in ("7.3.9_p1", "7.3.10_p1", "7.3.10_p0"):
             (tmp / KERNEL / f"cachyos-eac-kernel-bin-{pv}.ebuild").touch()
         self.assertEqual(newest_ebuild(KERNEL, tmp).name, "cachyos-eac-kernel-bin-7.3.10_p1.ebuild")
+        # The trap this guards against: plain max() picks the older one
         self.assertEqual(max((tmp / KERNEL).glob("*.ebuild")).name, "cachyos-eac-kernel-bin-7.3.9_p1.ebuild")
 
     def test_no_test_picks_an_ebuild_by_name(self):
