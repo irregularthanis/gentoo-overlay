@@ -19,7 +19,7 @@ The firmware starts it from its own boot entry, and it starts the CachyOS EAC ke
 
 After an update, the ebuild runs `cachyos-eac sync-loader` if the EAC entry is set up and the ESP is mounted. If the entry exists but the ESP isn't mounted, it warns you to mount it and run `cachyos-eac sync-loader`. If the entry isn't set up, or `cachyos-eac` isn't installed, it does nothing: `cachyos-eac setup` copies the loader when you set the entry up.
 
-Installed into another root (`emerge --root`), it leaves the ESP alone, which belongs to the running system, and tells you to run `cachyos-eac sync-loader` in that system.
+Installed into another root (`emerge --root`), it leaves the ESP alone, which belongs to the running system, and tells you to run `cachyos-eac sync-loader` in the system installed there, once it runs.
 
 ## Notes
 

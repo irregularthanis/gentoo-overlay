@@ -112,7 +112,7 @@ jobs:
         if: steps.changes.outputs.changed == 'true'
         id: text
         run: |
-          new=$(grep -oE 'new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | tail -n1)
+          new=$(grep -oE '^new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | tail -n1)
           if [ "${{ steps.changes.outputs.package }}" != true ]; then
             title="Remove xfce4-settings: Xfce has the Mirror of change"
           elif [ -n "$new" ]; then
