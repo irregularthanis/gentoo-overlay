@@ -160,6 +160,50 @@ sync_from_caller() ( # like setup: cmd_sync inside another function
 )
 expect_eq "sync: a caller of sync returns cleanly (as setup does)" "after sync" "$(sync_from_caller 7.3.8-1-cachyos-eac)"
 
+# Without root= in the command line, sync fails before the ESP changes. 0.11
+# replaced the kernel and initramfs, then wrote the entry with an empty
+# options line and exited 0: the failing $(eac_cmdline) was an argument of
+# printf, where set -e doesn't apply. These subshells run with set -e, as the
+# tool does (the tests themselves run with +e).
+ESP_KDIR=$FAKE/esp/0123456789abcdef0123456789abcdef/linux-cachyos-eac
+sync_without_root() ( # args for cmd_sync
+	set -e
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	find_esp() { echo "$FAKE/esp"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	dracut() { : > "$WORK/dracut.ran"; : > "${*: -1}"; }
+	CMDLINE="ro quiet" KERNEL_DIR=""
+	cmd_sync "$@" >/dev/null 2>&1
+)
+echo "previous kernel" > "$ESP_KDIR/vmlinuz"
+entry_before=$(cat "$FAKE/esp/loader/entries/cachyos-eac.conf")
+rm -f "$WORK/dracut.ran"
+expect_fail "sync: fails without root= in the command line" sync_without_root 7.3.8-1-cachyos-eac
+expect_eq "sync: the failed sync left the loader entry unchanged" "$entry_before" "$(cat "$FAKE/esp/loader/entries/cachyos-eac.conf")"
+expect_eq "sync: the failed sync left the kernel on the ESP unchanged" "previous kernel" "$(cat "$ESP_KDIR/vmlinuz")"
+if [[ -e $WORK/dracut.ran ]]; then nok "sync: the failed sync built no initramfs"; else ok "sync: the failed sync built no initramfs"; fi
+
+# setup checks the command line before it copies the loader
+setup_without_root() (
+	set -e
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	dracut() { :; }; sbverify() { :; }; findmnt() { :; }
+	efibootmgr() { echo "test: blocked efibootmgr $*" >&2; return 99; }
+	find_esp() { echo "$WORK/esp-setup"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	SDBOOT=$WORK/sdboot.efi CMDLINE="ro quiet" KERNEL_DIR=""
+	cmd_setup >/dev/null 2>&1
+)
+mkdir -p "$WORK/esp-setup/EFI"; : > "$WORK/sdboot.efi"
+expect_fail "setup: fails without root= in the command line" setup_without_root
+if [[ -e $WORK/esp-setup/EFI/cachyos-eac/systemd-bootx64.efi || -e $WORK/esp-setup/loader ]]; then
+	nok "setup: the failed setup copied nothing to the ESP"
+else
+	ok "setup: the failed setup copied nothing to the ESP"
+fi
+
 # dracut must build a plain initramfs even with uefi="yes" in dracut.conf
 # (issue #1: the UKI it wrote instead made the EAC kernel panic)
 dracut_args_in_sync() ( # prints the arguments cmd_sync passed to dracut

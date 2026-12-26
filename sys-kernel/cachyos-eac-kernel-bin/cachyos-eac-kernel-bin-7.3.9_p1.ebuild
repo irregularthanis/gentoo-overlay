@@ -65,6 +65,18 @@ cachyos_eac_newer_entry() {
 	echo "${entry}"
 }
 
+# The newest other EAC kernel installed, for pkg_prerm's advice. A plain
+# "cachyos-eac sync" picks the newest kernel with a vmlinuz, and when the one
+# being removed is the running kernel, pkg_postrm keeps its files, so sync
+# would pick it again.
+cachyos_eac_other_kv() {
+	local d kvs=()
+	for d in "${EROOT}"/lib/modules/*-cachyos-eac; do
+		[[ ${d##*/} != "${KV}" && -f ${d}/vmlinuz ]] && kvs+=( "${d##*/}" )
+	done
+	[[ ${#kvs[@]} -gt 0 ]] || return 1
+	printf '%s\n' "${kvs[@]}" | sort -V | tail -n1
+}
 cachyos_eac_setup_hint() {
 	elog "Kernel ${KV} installed. To set up the EAC boot entry, follow:"
 	elog "  https://github.com/irregularthanis/gentoo-overlay/blob/main/sys-kernel/cachyos-eac-kernel-bin/README.md"
@@ -142,19 +154,29 @@ pkg_prerm() {
 	[[ -z ${ROOT} ]] || return
 	command -v cachyos-eac >/dev/null || return
 
-	local rc=0
+	local rc=0 other sync
 	cachyos-eac is-set-up || rc=$?
+	other=$(cachyos_eac_other_kv) || other=
+	if [[ -n ${other} ]]; then
+		sync="cachyos-eac sync ${other}"
+	else
+		sync="cachyos-eac sync (after installing another EAC kernel)"
+	fi
 	case ${rc} in
 		0)
 			if [[ $(cachyos-eac entry-version 2>/dev/null) == "${KV}" ]]; then
 				ewarn "The EAC boot entry boots ${KV}, which is being removed. It won't"
-				ewarn "boot until it points to an installed kernel. Run: cachyos-eac sync"
+				ewarn "boot until it points to an installed kernel. Run: ${sync}"
+				if [[ $(uname -r) == "${KV}" ]]; then
+					ewarn "${KV} is the running kernel, so its files stay until you remove"
+					ewarn "them, and a plain \"cachyos-eac sync\" would pick it again."
+				fi
 			fi
 			;;
 		2)
 			ewarn "The ESP is not mounted, so it can't be checked whether the EAC boot entry"
 			ewarn "boots ${KV}, which is being removed. If it does, the EAC boot breaks."
-			ewarn "Mount the ESP and run: cachyos-eac sync"
+			ewarn "Mount the ESP and run: ${sync}"
 			;;
 	esac
 }

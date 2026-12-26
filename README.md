@@ -53,7 +53,7 @@ emerge --depclean           # removes the previous EAC kernel
 | [`sys-boot/systemd-boot-cachyos-signed-bin`](sys-boot/systemd-boot-cachyos-signed-bin/README.md) | 263.1_p1 | systemd-boot signed by CachyOS, for the EAC boot entry |
 | [`app-crypt/cachyos-eac-signing-key`](app-crypt/cachyos-eac-signing-key/README.md) | 1_p2 | CachyOS EAC CA certificate |
 | [`x11-drivers/cachyos-eac-nvidia-bin`](x11-drivers/cachyos-eac-nvidia-bin/README.md) | 7.3.9_p1 | **Beta, untested:** CachyOS-signed NVIDIA modules for the EAC kernel |
-| [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.11 | `cachyos-eac`: sets up and checks the EAC boot entry |
+| [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.12 | `cachyos-eac`: sets up and checks the EAC boot entry |
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | 4.20.5-r100 | Gentoo's Xfce settings with a "Mirror of" option: mirror some displays, extend the others |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | 1.1-r100 | Gentoo's OpenRGB Effects plugin with the Sequence effect's one-frame flash fixed |
 | [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | 7.3.9-r100 | Gentoo's kernel sources with the amdgpu fix for cursor stutter on two or more displays (in Linux from 7.3.10 and 7.4-rc7, so Gentoo's newer kernels have it) |

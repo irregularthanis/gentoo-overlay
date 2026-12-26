@@ -491,6 +491,7 @@ Remove old EAC kernel versions with Portage instead, naming the exact version: `
 | `emerge`: no ebuilds to satisfy `~x11-drivers/cachyos-eac-nvidia-bin-<version>` or `~x11-drivers/nvidia-drivers-<version>` | `USE=nvidia` stopped a kernel update because its NVIDIA modules or driver aren't available yet. Mask the new kernel version until they are; see [Updating the EAC kernel](#updating-the-eac-kernel). |
 | eclean-kernel: `No vmlinuz found … Aborting` | Its layout detection switched to BLS because of `<ESP>/loader/entries/`. Use `eclean-kernel -L std`; see [Cleaning old kernels with eclean-kernel](#cleaning-old-kernels-with-eclean-kernel). |
 | The EAC kernel panics early, unable to mount the root filesystem, with `uefi="yes"` in `dracut.conf` | Tools 0.10 and older let dracut write a unified kernel image as the EAC initramfs. Update to `cachyos-eac-tools-0.11` and run `cachyos-eac sync`. |
+| `cachyos-eac setup` or `sync`: `no root= in the command line; set CMDLINE= in /etc/cachyos-eac.conf` | The running command line has no `root=` (GPT root auto-discovery, or genkernel's `real_root=`), so the EAC entry wouldn't find its root filesystem. Set `CMDLINE=` in `/etc/cachyos-eac.conf` to a command line with `root=`, then run the command again. Tools 0.11 and older wrote the entry anyway, with an empty `options` line: if `/proc/cmdline` has no `root=`, update to 0.12 and run `cachyos-eac sync`. |
 | `cachyos-eac boot`: `systemctl: command not found` | The system doesn't use systemd. Set `USE=-systemd` on `app-admin/cachyos-eac-tools`; see [Without systemd](../../app-admin/cachyos-eac-tools/README.md#without-systemd). |
 | Two firmware entries start `\EFI\cachyos-eac\systemd-bootx64.efi` | An earlier manual setup made one, and tools 0.10 or older added their own. Keep one: `efibootmgr` lists them; delete the other with `efibootmgr -b <number> -B`. Tools 0.11 reuse an existing entry. |
 | Heroic: "Easy Anti-Cheat service operation failed in a Steam Runtime container. Ensure that the host either has Flatpak installed or the Steam client running." | Epic's setup can't reach the host from the game's container to install its service. Install `sys-apps/flatpak` (Epic's setup uses `flatpak-spawn --host`) or start the Steam client, then launch the game again. |
@@ -507,7 +508,7 @@ Remove old EAC kernel versions with Portage instead, naming the exact version: `
   - Neither package moves the entry back to an older kernel: when the entry already boots a newer installed EAC kernel, as when an older installed slot is rebuilt after a USE change, it is kept, and the message says how to switch by hand (`cachyos-eac sync <version>`).
   - Before setup, both packages point to this guide, also with `USE=nvidia`.
   - Installed into another root (`emerge --root`), they run `depmod` there and leave the EAC entry alone: it belongs to the running system. `pkg_prerm` skips its check of the entry then too.
-- `pkg_prerm` warns when the version being removed is the one the EAC entry boots, or when the ESP isn't mounted and it can't check.
+- `pkg_prerm` warns when the version being removed is the one the EAC entry boots, or when the ESP isn't mounted and it can't check. Its advice names the newest other installed EAC kernel (`cachyos-eac sync <version>`): when the removed kernel is the running one, `pkg_postrm` keeps its files, and a plain `cachyos-eac sync` would pick it again.
 - `pkg_postrm` deletes `/lib/modules/<version>-cachyos-eac`. Gentoo profiles set `UNINSTALL_IGNORE="/lib/modules/* /usr/lib/modules/*"`, so Portage never deletes files there, and Gentoo's own `gentoo-kernel-bin` leaves its modules behind. This package deletes them, because that directory holds only CachyOS's files and the NVIDIA modules that belong to the same version. It skips a reinstall of the same version and the running kernel; for the running kernel it prints the `rm -r` command to run later. It also removes `/lib/modules` if that's left empty.
 - Versions follow CachyOS's mirror: `scripts/bump.py` adds new releases, and `--prune` drops ebuilds whose files CachyOS no longer serves.
 
@@ -539,7 +540,8 @@ The workflow then regenerates the Manifests and metadata cache in a Gentoo conta
 - a systemd-boot version isn't of the form `<systemd version>_<n>-<release>` the ebuild's version is mapped from;
 - a new NVIDIA ebuild can't take its exact `nvidia-drivers` versions from CachyOS's module packages;
 - the [package table](../../README.md#packages) has no row for one of the packages, so its version wasn't updated;
-- the NVIDIA package's README has no `nvidia-drivers` versions table or kernel line to update.
+- the NVIDIA package's README has no `nvidia-drivers` versions table or kernel line to update;
+- a new version maps to an ebuild version that sorts below the newest one the overlay has, so Portage would never install it.
 
 A complete release still gets its pull request first, as a draft; a bump pull request that is already open is turned into one. A later run without problems leaves it a draft: mark it ready for review by hand. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
 
