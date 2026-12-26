@@ -23,11 +23,19 @@ emaint sync -r irregularthanis
 
 If you added it earlier with `eselect repository add` and the GitHub URL, nothing needs to change: `eselect repository list` shows it as enabled (`*`), the same as `enable` would.
 
-All packages are keyworded `~amd64`. To accept them from this overlay only:
+All packages are keyworded `~amd64`. For the CachyOS EAC packages (the [EAC guide](sys-kernel/cachyos-eac-kernel-bin/README.md)), accept them from this overlay:
 
 ```sh
-echo '*/*::irregularthanis ~amd64' > /etc/portage/package.accept_keywords/irregularthanis
+cat > /etc/portage/package.accept_keywords/irregularthanis <<'EOF'
+app-admin/cachyos-eac-tools::irregularthanis ~amd64
+app-crypt/cachyos-eac-signing-key::irregularthanis ~amd64
+sys-boot/systemd-boot-cachyos-signed-bin::irregularthanis ~amd64
+sys-kernel/cachyos-eac-kernel-bin::irregularthanis ~amd64
+x11-drivers/cachyos-eac-nvidia-bin::irregularthanis ~amd64
+EOF
 ```
+
+The overlay also carries patched builds of three Gentoo packages: [gentoo-sources](sys-kernel/gentoo-sources/README.md), [xfce4-settings](xfce-base/xfce4-settings/README.md) and [openrgb-plugin-effects](app-misc/openrgb-plugin-effects/README.md). Their versions are higher than Gentoo's, so accepting one replaces Gentoo's build on the next `emerge -uDN @world`. Each has its own accept line in its README, so nobody gets a patched build without asking for it. Don't accept `*/*::irregularthanis`: that accepts all three as well.
 
 ## Updating only this overlay's packages
 

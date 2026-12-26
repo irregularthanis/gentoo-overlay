@@ -18,11 +18,13 @@ NVIDIA kernel modules for the CachyOS EAC kernel, repackaged unmodified from Cac
 | | `USE=kernel-open` | default (580xx) |
 |---|---|---|
 | Modules | NVIDIA open kernel modules | NVIDIA proprietary modules, 580 legacy branch |
-| GPUs | Turing (RTX 20, GTX 16) and newer | Maxwell, Pascal, Volta, and newer |
+| GPUs | Turing (RTX 20, GTX 16) and newer; the only choice for Blackwell (RTX 50) | Maxwell (GTX 900) through Ada (RTX 40) |
 | Required `nvidia-drivers` (exact) | 620.85.02 | 580.196.11 |
 | Installable today | ✅ testing only: accept `~amd64` for that version (see Install) | ✅ |
 
 These are the versions for EAC kernel 7.3.9-1; each kernel release may change them.
+
+Turing and newer can use either. NVIDIA's proprietary modules don't support Blackwell GPUs, so an RTX 50 card needs `USE=kernel-open`.
 
 NVIDIA's userspace libraries must be **exactly** the same version as the kernel module, so the package requires that version of `x11-drivers/nvidia-drivers`. That is also the version your normal kernel uses. `nvidia-drivers` keeps building its own modules for your normal kernel as usual. These modules only go into the EAC kernel's module directory.
 
@@ -30,7 +32,7 @@ The module build must also match the EAC kernel build. CachyOS's generic and x86
 
 ## Install
 
-Set up the EAC entry first ([guide](../../sys-kernel/cachyos-eac-kernel-bin/README.md), stage A), then, as root:
+On a new install, do this during the guide's [A1](../../sys-kernel/cachyos-eac-kernel-bin/README.md#a1-install), after its `package.use` lines (the first one replaces the file) and before its `emerge`, so that installs this package with the kernel and the [A3](../../sys-kernel/cachyos-eac-kernel-bin/README.md#a3-test-boot) test boot has a GPU driver. On a system that already has the EAC kernel, do it any time. As root:
 
 ```sh
 # Same x86-64-v3 setting as the kernel; add kernel-open for the open modules
@@ -42,13 +44,18 @@ echo 'sys-kernel/cachyos-eac-kernel-bin nvidia' >> /etc/portage/package.use/cach
 
 # Keep nvidia-drivers on the matching branch (580xx shown)
 echo '>=x11-drivers/nvidia-drivers-581' >> /etc/portage/package.mask/cachyos-eac-nvidia
-
-mount /dev/<esp> /boot                      # so the EAC entry gets updated
-emerge -av x11-drivers/cachyos-eac-nvidia-bin
-emerge -avuDN @world                        # applies USE=nvidia to the kernel
 ```
 
-After installation, the ebuild runs `depmod` and `cachyos-eac sync`, which rebuilds the EAC initramfs.
+On a new install, go on with A1's `emerge`. With the EAC kernel already installed:
+
+```sh
+mount /dev/<esp> /boot                      # so the EAC entry gets updated
+emerge -avuN sys-kernel/cachyos-eac-kernel-bin   # applies USE=nvidia and pulls in this package
+```
+
+The kernel is rebuilt first and says "The EAC boot entry switches to <version> when cachyos-eac-nvidia-bin-<version> is installed." This package follows in the same `emerge`, runs `depmod`, and runs `cachyos-eac sync`, which rebuilds the EAC initramfs. Before setup, both only say how to set up the EAC entry.
+
+Installing this package first and setting `USE=nvidia` afterwards works too, but then the kernel is rebuilt at the same version with this package already installed, and warns that you should reinstall its NVIDIA modules. The build didn't change, so that isn't needed then.
 
 ## Validate
 

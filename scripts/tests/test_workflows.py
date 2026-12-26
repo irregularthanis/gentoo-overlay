@@ -304,6 +304,32 @@ class TestWorkflows(unittest.TestCase):
         self.assertEqual(lines[0], "set -euo pipefail")
         self.assertRegex(lines[1], r'^\[\[ \$# -gt 0 \]\] \|\| \{ .*exit 2; \}$')
 
+    def test_every_package_is_accepted_in_exactly_one_place(self):
+        """README.md's Enabling the overlay lists the packages to accept one
+        by one, never */*::irregularthanis, which would also swap in the
+        patched Gentoo packages. Every package is either in that list or has
+        its own accept line in its README, not both."""
+        readme = (ROOT / "README.md").read_text()
+        block = re.search(r"package\.accept_keywords/irregularthanis <<'EOF'\n(.*?)\nEOF\n", readme, re.S)
+        self.assertIsNotNone(block)
+        listed = set()
+        for line in block.group(1).splitlines():
+            self.assertRegex(line, r"^[\w-]+/[\w-]+::irregularthanis ~amd64$")
+            listed.add(line.split("::")[0])
+        packages = {f"{p.parent.parent.name}/{p.parent.name}" for p in ROOT.glob("*/*/*.ebuild")}
+        own = set()
+        for cp in packages:
+            if f"echo '{cp}::irregularthanis ~amd64' >> /etc/portage/package.accept_keywords/irregularthanis" \
+                    in (ROOT / cp / "README.md").read_text():
+                own.add(cp)
+        self.assertEqual(listed | own, packages)
+        self.assertEqual(listed & own, set())
+        self.assertIn("sys-kernel/cachyos-eac-kernel-bin", listed)
+        self.assertIn("xfce-base/xfce4-settings", own)
+        for doc in [ROOT / "README.md", ROOT / "AGENTS.md", *ROOT.glob("*/*/README.md")]:
+            with self.subTest(doc=str(doc.relative_to(ROOT))):
+                self.assertNotIn("*/*::irregularthanis ~amd64", doc.read_text())
+
     def test_scripts_the_docs_run_directly_are_executable(self):
         """Every `scripts/<name>.py` a README or AGENTS.md tells you to run as
         a command (not through python3) is executable in git."""

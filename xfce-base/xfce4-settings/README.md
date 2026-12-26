@@ -48,7 +48,13 @@ In the code, mirroring one display is part of the display settings backends (`di
 
 ## Installing
 
-With the overlay enabled and `~amd64` accepted from it (see [Enabling the overlay](../../README.md#enabling-the-overlay)):
+With the overlay enabled (see [Enabling the overlay](../../README.md#enabling-the-overlay)), accept this package from it. It isn't in that section's list, so only those who want the patched build get it:
+
+```sh
+echo 'xfce-base/xfce4-settings::irregularthanis ~amd64' >> /etc/portage/package.accept_keywords/irregularthanis
+```
+
+Then:
 
 ```sh
 emerge -1av xfce-base/xfce4-settings
