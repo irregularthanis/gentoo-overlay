@@ -263,6 +263,24 @@ class TestWorkflows(unittest.TestCase):
         self.assertEqual(lines[0], "set -euo pipefail")
         self.assertRegex(lines[1], r'^\[\[ \$# -gt 0 \]\] \|\| \{ .*exit 2; \}$')
 
+    def test_scripts_the_docs_run_directly_are_executable(self):
+        """Every `scripts/<name>.py` a README or AGENTS.md tells you to run as
+        a command (not through python3) is executable in git."""
+        docs = [ROOT / "README.md", ROOT / "AGENTS.md", *sorted(ROOT.glob("*/*/README.md"))]
+        named = set()
+        for doc in docs:
+            for m in re.finditer(r"(?<![\w/.])(?<!python3 )`?scripts/([\w-]+\.py)\b", doc.read_text()):
+                named.add(m.group(1))
+        self.assertTrue(named)
+        modes = {}
+        for line in subprocess.run(["git", "ls-files", "-s", "scripts"], cwd=ROOT, capture_output=True,
+                                   text=True, check=True).stdout.splitlines():
+            mode, _, _, path = line.split(None, 3)
+            modes[path] = mode
+        for name in sorted(named):
+            with self.subTest(script=name):
+                self.assertEqual(modes.get(f"scripts/{name}"), "100755")
+
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"
         self.assertEqual(run_blocks(text), [(5, "          echo 1\n\n          echo 2"), (10, "          echo 3")])

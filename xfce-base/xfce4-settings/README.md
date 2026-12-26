@@ -56,6 +56,14 @@ emerge -1av xfce-base/xfce4-settings
 
 The list shows the current version above with `::irregularthanis`. Then close and reopen the display settings, and restart `xfsettingsd` (`xfsettingsd --replace &`) or log out and in.
 
+If the list shows a newer version from `::gentoo` instead, your system accepts `~amd64` for every package (`ACCEPT_KEYWORDS="~amd64"`), and Gentoo has a testing release newer than the stable one the overlay follows. That release doesn't have the patch. Mask Gentoo's copy, so the overlay's is used, and run the `emerge` again:
+
+```sh
+echo 'xfce-base/xfce4-settings::gentoo' >> /etc/portage/package.mask/xfce4-settings
+```
+
+Remove that line when the overlay retires the package.
+
 The patch changed on 2026-12-12 without a new revision: the overlay's revision is always Gentoo's plus 100. If you installed 4.20.5-r100 before, `emerge -uDN @world` doesn't rebuild it; run the `emerge -1av` above again.
 
 If you applied the patch yourself through `/etc/portage/patches`, delete that copy first. Otherwise Portage applies the same changes twice and the build fails:
@@ -82,7 +90,7 @@ The overlay's version is Gentoo's newest amd64-stable version with the revision 
 | `xfce4-settings-X.Y.Z.ebuild` | `xfce4-settings-X.Y.Z-r100.ebuild` |
 | `xfce4-settings-X.Y.Z-r1.ebuild` | `xfce4-settings-X.Y.Z-r101.ebuild` |
 
-So it is higher than every Gentoo revision of the same version, including `~amd64` ones, and wins without repository priorities or masks.
+So it is higher than every Gentoo revision of the same version, including `~amd64` ones, and wins without repository priorities or masks. A newer Gentoo version is still higher; on a system that accepts it, see the mask in [Installing](#installing).
 
 The ebuild is Gentoo's with two changes: `KEYWORDS="~amd64"`, like every package in this overlay, and a `PATCHES` line, with a comment, for `files/xfce4-settings-X.Y.Z-display-settings-mirror-of.patch`. The patch file starts with a description of the change.
 

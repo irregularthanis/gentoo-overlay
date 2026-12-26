@@ -198,8 +198,8 @@ From [CI run 49011364206](https://github.com/irregularthanis/gentoo-overlay/acti
 | W8 | — | Restored to outputs 1 and 2 at 1680,0 |
 | W9 | — | Output 2's **Mirror of** shows output 1; no checkbox |
 | W10 | — | `xfsettingsd` restores output 1 to 1680,0; reopened dialog shows output 2 |
-| W11 | All three at 0,0, then 0, 1920, 3840 | All three at 0,0, then 0, 1920, 3840 |
-| W12 | Stock has the checkbox on Wayland: all three at 0,0, then 0, 1920, 3840 | — |
+| W11 | All three at 0,0, then the start layout again (output 2 at 0,0, output 1 at 1920,0, output 3 at 3840,0) | All three at 0,0, then the start layout again (output 2 at 0,0, output 1 at 1920,0, output 3 at 3840,0) |
+| W12 | Stock has the checkbox on Wayland: all three at 0,0, then output 1 at 0,0, output 2 at 1920,0, output 3 at 3840,0 | — |
 
 ## Not covered
 
