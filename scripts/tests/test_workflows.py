@@ -6,7 +6,10 @@ pipefail, so `script | tee log || rc=$?` records tee's status and never the
 script's. The bump workflows rely on their script's exit status 3 to open a
 draft pull request and fail the run; without pipefail neither happens.
 """
+import os
 import re
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -205,6 +208,60 @@ class TestWorkflows(unittest.TestCase):
                 self.assertIn("--quiet-build=n", opts[0].split())
                 self.assertNotIn("--quiet-build=y", opts[0].split())
                 self.assertNotRegex(opts[0], r"--jobs|(^|\s)-j")
+
+    def test_bump_workflows_write_a_run_summary(self):
+        """Every bump workflow copies bump's summary to the run page in a
+        step that always runs, also when no pull request is opened."""
+        bumps = [p for p in WORKFLOWS if p.name.endswith("-bump.yml")]
+        self.assertTrue(bumps)
+        for path in bumps:
+            steps = re.split(r"\n      - ", path.read_text())
+            with self.subTest(workflow=path.name):
+                summary = [s for s in steps if s.startswith("name: Run summary\n")]
+                self.assertEqual(len(summary), 1)
+                self.assertIn("        if: always()\n", summary[0])
+                self.assertIn('>> "$GITHUB_STEP_SUMMARY"', summary[0])
+
+    def cachyos_bump_lines(self, pattern):
+        text = (ROOT / ".github" / "workflows" / "cachyos-eac-bump.yml").read_text()
+        lines = [l.strip() for l in text.splitlines() if re.match(pattern, l.strip())]
+        self.assertTrue(lines, pattern)
+        return "\n".join(lines)
+
+    def bash(self, script, **env):
+        return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True,
+                              env={"PATH": os.environ["PATH"], **env}).stdout
+
+    def test_cachyos_bump_package_list_is_empty_without_packages(self):
+        """With no package to update, the list is empty, so the steps that
+        need one (`packages != ''`) are skipped and ci-manifest.sh, which
+        would regenerate every package's cache entries, isn't run."""
+        line = self.cachyos_bump_lines(r"pkgs=\$\(echo \$pkgs ")
+        self.assertEqual(self.bash(f'pkgs=""; {line}; printf "[%s]" "$pkgs"'), "[]")
+        self.assertEqual(self.bash(f'pkgs=" b/x a/y  b/x "; {line}; printf "[%s]" "$pkgs"'), "[a/y b/x]")
+
+    def test_cachyos_bump_title_names_the_kernel(self):
+        """The pull request is titled after the kernel's version, also when
+        systemd-boot's (263_2-1) sorts above it."""
+        lines = self.cachyos_bump_lines(r"(title=\$\(|\[ -n \"\$title\" \] \|\| title=)")
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "bump.log"
+            log.write_text("sys-boot/systemd-boot-cachyos-signed-bin: new version 263_2-1 -> 263.2_p1 (from a)\n"
+                           "sys-kernel/cachyos-eac-kernel-bin: new version 7.3.10-1 -> 7.3.10_p1 (from b)\n"
+                           "x11-drivers/cachyos-eac-nvidia-bin: new version 7.3.10-1 -> 7.3.10_p1 (from c)\n")
+            self.assertEqual(self.bash(lines + '\nprintf %s "$title"', RUNNER_TEMP=tmp), "7.3.10-1")
+            log.write_text("sys-boot/systemd-boot-cachyos-signed-bin: new version 263_2-1 -> 263.2_p1 (from a)\n")
+            self.assertEqual(self.bash(lines + '\nprintf %s "$title"', RUNNER_TEMP=tmp), "263_2-1")
+            log.write_text("sys-kernel/cachyos-eac-kernel-bin: 7.3.9_p1 up to date\n")
+            self.assertEqual(self.bash(lines + '\nprintf %s "$title"', RUNNER_TEMP=tmp), "")
+
+    def test_ci_manifest_refuses_no_package(self):
+        """ci-manifest.sh checks its arguments before it changes anything:
+        with none, egencache would regenerate every package's entries."""
+        lines = [l for l in (ROOT / "scripts" / "ci-manifest.sh").read_text().splitlines()
+                 if l.strip() and not l.startswith("#")]
+        self.assertEqual(lines[0], "set -euo pipefail")
+        self.assertRegex(lines[1], r'^\[\[ \$# -gt 0 \]\] \|\| \{ .*exit 2; \}$')
 
     def test_run_blocks_parser(self):
         text = "jobs:\n  a:\n    steps:\n      - run: |\n          echo 1\n\n          echo 2\n      - name: x\n        run: |\n          echo 3\n"

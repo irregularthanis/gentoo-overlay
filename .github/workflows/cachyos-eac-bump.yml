@@ -62,6 +62,14 @@ jobs:
             exit "$rc"
           fi
 
+      # Also when no pull request is opened (a problem that changes no file)
+      - name: Run summary
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/summary.md" ]; then
+            cat "$RUNNER_TEMP/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Changed packages
         id: changes
         run: |
@@ -70,7 +78,9 @@ jobs:
             all=$(python3 -c 'import importlib.util as u; s=u.spec_from_file_location("b","scripts/bump.py"); b=u.module_from_spec(s); s.loader.exec_module(b); print(" ".join(b.PACKAGES))')
             pkgs="$pkgs $all"
           fi
-          pkgs=$(echo $pkgs | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          # xargs trims the list: with no package it is empty, not one space,
+          # so the steps below that need a package are skipped
+          pkgs=$(echo $pkgs | tr ' ' '\n' | sort -u | xargs)
           echo "packages=$pkgs" >> "$GITHUB_OUTPUT"
           if [ -n "$(git status --porcelain)" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -139,7 +149,10 @@ jobs:
         id: text
         run: |
           news=$(grep -E 'new version|no longer on the mirror' "$RUNNER_TEMP/bump.log" || true)
-          title=$(grep -oE 'new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | sort -uV | tail -n1)
+          # The kernel's version names the release; systemd-boot's (263_2-1)
+          # would sort above it. Without a new kernel, the newest of the others.
+          title=$(grep -oE '^sys-kernel/cachyos-eac-kernel-bin: new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $4}' | tail -n1)
+          [ -n "$title" ] || title=$(grep -oE 'new version [^ ]+' "$RUNNER_TEMP/bump.log" | awk '{print $3}' | sort -uV | tail -n1)
           {
             if [ -n "$title" ]; then
               echo "title=Bump to CachyOS $title"
