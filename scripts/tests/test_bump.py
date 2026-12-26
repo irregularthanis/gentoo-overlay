@@ -275,6 +275,87 @@ class NvidiaPostinst(KernelPostinst):
         self.assertIn(f"Mount the ESP and run: cachyos-eac sync {kv}", out)
 
 
+class SdbootPostinst(unittest.TestCase):
+    """The systemd-boot ebuild's pkg_postinst, with KernelPostinst's stubs."""
+
+    def postinst(self, setup=0, root=""):
+        eb = max((ROOT / SDBOOT).glob("*.ebuild"))
+        script = KernelPostinst.STUBS + f'source "{eb}"\npkg_postinst\n'
+        env = {"PATH": "/usr/bin:/bin", "TOOL_SETUP": str(setup), "ROOT": root}
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                              check=True).stdout
+
+    def test_set_up_updates_the_loader(self):
+        self.assertIn("tool: sync-loader", self.postinst())
+
+    def test_esp_not_mounted_asks_to_update_the_loader(self):
+        out = self.postinst(setup=2)
+        self.assertNotIn("tool: sync-loader", out)
+        self.assertIn("Mount the ESP and run:", out)
+
+    def test_installing_into_root_leaves_the_esp_alone(self):
+        """With emerge --root, the host's cachyos-eac would copy the host's
+        loader to the host's ESP: nothing runs, and the hint names the
+        command for the other system."""
+        out = self.postinst(root="/mnt/gentoo/")
+        self.assertNotIn("tool:", out)
+        self.assertIn("In that system, run: cachyos-eac sync-loader", out)
+
+
+class KernelPrerm(unittest.TestCase):
+    """The kernel ebuild's pkg_prerm: its advice when the EAC entry boots the
+    kernel being removed."""
+
+    def prerm(self, entry_is_kv=True, setup=0, others=(), running=False):
+        """others: other EAC kernels (KV) with a vmlinuz under EROOT"""
+        pn = KERNEL.split("/")[1]
+        eb = max((ROOT / KERNEL).glob("*.ebuild"))
+        pv = eb.stem[len(pn) + 1:]
+        kv = f"{pv.rsplit('_p', 1)[0]}-{pv.rsplit('_p', 1)[1]}-cachyos-eac"
+        eroot = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, eroot)
+        for k in (kv, *others):
+            (eroot / "lib" / "modules" / k).mkdir(parents=True)
+            (eroot / "lib" / "modules" / k / "vmlinuz").touch()
+        stubs = KernelPostinst.STUBS + 'uname() { echo "${RUNNING_KV}"; }\n'
+        script = stubs + f'source "{eb}"\npkg_prerm\n'
+        env = {"PATH": "/usr/bin:/bin", "PV": pv, "P": f"{pn}-{pv}", "USE_FLAGS": "",
+               "REPLACED_BY_VERSION": "", "ROOT": "", "EROOT": str(eroot),
+               "TOOL_SETUP": str(setup), "TOOL_ENTRY": kv if entry_is_kv else "",
+               "RUNNING_KV": kv if running else "6.0.0-gentoo"}
+        out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                             check=True).stdout
+        return out, kv
+
+    def test_names_the_newest_other_kernel(self):
+        out, kv = self.prerm(others=("7.0.1-1-cachyos-eac", "7.0.10-1-cachyos-eac", "7.0.2-1-cachyos-eac"))
+        self.assertIn(f"The EAC boot entry boots {kv}, which is being removed.", out)
+        self.assertIn("Run: cachyos-eac sync 7.0.10-1-cachyos-eac", out)
+
+    def test_running_kernel_explains_why_a_plain_sync_would_pick_it_again(self):
+        """pkg_postrm keeps the running kernel's files, so newest_kv would
+        choose the removed kernel again."""
+        out, kv = self.prerm(others=("7.0.1-1-cachyos-eac",), running=True)
+        self.assertIn("Run: cachyos-eac sync 7.0.1-1-cachyos-eac", out)
+        self.assertIn(f"{kv} is the running kernel", out)
+
+    def test_not_running_says_nothing_about_the_running_kernel(self):
+        out, _ = self.prerm(others=("7.0.1-1-cachyos-eac",))
+        self.assertNotIn("is the running kernel", out)
+
+    def test_without_another_kernel_asks_for_one(self):
+        out, _ = self.prerm()
+        self.assertIn("Run: cachyos-eac sync (after installing another EAC kernel)", out)
+
+    def test_esp_not_mounted_names_the_other_kernel(self):
+        out, _ = self.prerm(setup=2, others=("7.0.1-1-cachyos-eac",))
+        self.assertIn("Mount the ESP and run: cachyos-eac sync 7.0.1-1-cachyos-eac", out)
+
+    def test_entry_on_another_kernel_says_nothing(self):
+        out, _ = self.prerm(entry_is_kv=False, others=("7.0.1-1-cachyos-eac",))
+        self.assertEqual(out.strip(), "tool: is-set-up")
+
+
 class RepoParsing(unittest.TestCase):
     def test_versions_and_depends(self):
         mirror = Mirror({
@@ -752,6 +833,35 @@ class HealthChecks(OverlayCase):
     def test_sdboot_version_that_does_not_map_back_exits_3(self):
         self.assertEqual(self.run_script(self.sdboot_release("264-1")), 3)
 
+    def test_new_version_that_sorts_below_the_newest_ebuild_is_a_problem(self):
+        """CachyOS's 263_2-1 maps to 263.2_p1, which sorts above 263.1_1-1's
+        263.1.1_p1: such a release is reported, not added where Portage
+        would never pick it."""
+        current = self.current(SDBOOT)
+        major = current.split(".", 1)[0]
+        upstream = f"{int(major) - 1}_9-1"
+        before = self.ebuilds(SDBOOT)
+        problems = self.run_main(self.sdboot_release(upstream))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(f"{SDBOOT}: CachyOS version {upstream} maps to {bump.sdboot_pv(upstream)}, "
+                      f"which sorts below the overlay's {current}", problems[0])
+        self.assertEqual(self.ebuilds(SDBOOT), before)
+
+    def test_each_repository_database_is_downloaded_once(self):
+        """Every package reads the same snapshot of a repository, so the
+        NVIDIA pins can't come from a newer database than the kernel."""
+        pv = self.current(KERNEL)
+        mirror = Mirror(self.packages(self.upstream_of(KERNEL, pv)), present=self.all_urls(pv))
+        calls = []
+        real = bump.repo_versions
+        def counting(repo):
+            calls.append(repo)
+            return real(repo)
+        with mock.patch.object(bump, "repo_versions", counting):
+            self.run_main(mirror)
+        self.assertEqual(sorted(calls), sorted(set(calls)), calls)
+        self.assertIn(bump.GENERIC_REPO, calls)
+
     def test_package_missing_from_the_repository_is_a_problem(self):
         pv = self.current(KERNEL)
         packages = self.packages(self.upstream_of(KERNEL, pv))
@@ -891,6 +1001,7 @@ class ProblemDocs(unittest.TestCase):
         "and is still not complete": ("Stuck release", "stayed incomplete on the mirror"),
         "CachyOS may have renamed or dropped it": ("Missing package", "has gone from CachyOS's repository"),
         "isn't of the form <systemd version>": ("systemd-boot version", "systemd-boot version isn't of the form"),
+        "which sorts below the overlay's": ("Version order", "sorts below the newest one the overlay has"),
         "s DEPENDS; ": ("NVIDIA versions", "exact `nvidia-drivers` versions"),
         "no row for {cp} in the package table": ("Package table", "has no row for one of the packages"),
         "the nvidia-drivers versions table or its kernel line": ("NVIDIA versions table",

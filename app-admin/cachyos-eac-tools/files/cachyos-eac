@@ -220,7 +220,7 @@ nvidia_guard() {
 
 cmd_sync() {
 	need_root
-	local kv="" force=0 a esp dir tmp cur
+	local kv="" force=0 a esp dir tmp cur opts
 	for a in "$@"; do
 		case $a in
 			--force) force=1 ;;
@@ -230,6 +230,10 @@ cmd_sync() {
 	done
 	[[ -n $kv ]] || kv=$(newest_kv)
 	[[ -f $MODULES_DIR/$kv/vmlinuz ]] || die "kernel $kv is not installed"
+	# Its own assignment, before anything on the ESP changes: a failing
+	# command substitution inside printf's arguments below would not stop the
+	# script (set -e ignores it), and the entry would get an empty options line
+	opts=$(eac_cmdline)
 	check_cachyos_only "$MODULES_DIR/$kv/vmlinuz"
 	esp=$(find_esp); dir=$(entry_dir "$esp")
 	cur=$(entry_kv "$esp" || true)
@@ -258,7 +262,7 @@ cmd_sync() {
 	# systemd-boot paths are relative to the ESP root
 	local rel=${dir#"$esp"}
 	printf 'title   %s\nversion %s\nlinux   %s/vmlinuz\ninitrd  %s/initramfs\noptions %s\n' \
-		"$LABEL" "$kv" "$rel" "$rel" "$(eac_cmdline)" > "$esp/loader/entries/cachyos-eac.conf"
+		"$LABEL" "$kv" "$rel" "$rel" "$opts" > "$esp/loader/entries/cachyos-eac.conf"
 	echo "Updated $dir and loader/entries/cachyos-eac.conf ($kv)"
 }
 
@@ -300,6 +304,8 @@ cmd_setup() {
 	local esp src disk part
 	for c in dracut efibootmgr sbverify findmnt; do command -v $c >/dev/null || die "$c is missing"; done
 	esp=$(find_esp)
+	# Fail before the loader is copied, not halfway through (sync checks again)
+	eac_cmdline >/dev/null
 	cmd_sync_loader
 	cmd_sync
 	local num
