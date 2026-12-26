@@ -878,5 +878,48 @@ class Docs(OverlayCase):
         self.assertIn(f"- {problems[0]}", text)
 
 
+class ProblemDocs(unittest.TestCase):
+    """The two lists of the bump problems that fail the run (the kernel
+    README's "When something is wrong" and the tests README's step 5) name
+    every kind of problem bump.py reports. Each kind is matched by a phrase
+    of its message in bump.py and a phrase in each list; a new problem()
+    call without an entry here fails the count, so it gets documented."""
+
+    # phrase in bump.py's message: (tests README label, kernel README phrase)
+    KINDS = {
+        "no installable version": ("No installable version", "can no longer be downloaded"),
+        "and is still not complete": ("Stuck release", "stayed incomplete on the mirror"),
+        "CachyOS may have renamed or dropped it": ("Missing package", "has gone from CachyOS's repository"),
+        "isn't of the form <systemd version>": ("systemd-boot version", "systemd-boot version isn't of the form"),
+        "s DEPENDS; ": ("NVIDIA versions", "exact `nvidia-drivers` versions"),
+        "no row for {cp} in the package table": ("Package table", "has no row for one of the packages"),
+        "the nvidia-drivers versions table or its kernel line": ("NVIDIA versions table",
+                                                                 "no `nvidia-drivers` versions table"),
+    }
+
+    @staticmethod
+    def section(path, start, end):
+        text = (ROOT / path).read_text()
+        return text[text.index(start):text.index(end, text.index(start))]
+
+    def test_every_problem_kind_is_in_both_lists(self):
+        source = (ROOT / "scripts" / "bump.py").read_text()
+        # problem() calls, plus update_nvidia_versions' report, which is
+        # problem for a new release; its two messages are one kind
+        calls = len(re.findall(r"^\s*problem\(f?\"", source, re.M)) + 1
+        self.assertIn("report = problem if new else", source)
+        self.assertEqual(calls, len(self.KINDS))
+        tests = self.section("scripts/tests/README.md", "5. Fails the run if", "Each problem is shown")
+        kernel = self.section("sys-kernel/cachyos-eac-kernel-bin/README.md",
+                              "**When something is wrong**", "A complete release still gets")
+        self.assertEqual(len(re.findall(r"^   - \*\*", tests, re.M)), len(self.KINDS))
+        self.assertEqual(len(re.findall(r"^- ", kernel, re.M)), len(self.KINDS))
+        for phrase, (label, wording) in self.KINDS.items():
+            with self.subTest(problem=label):
+                self.assertIn(phrase, source)
+                self.assertIn(f"   - **{label}:**", tests)
+                self.assertIn(wording, kernel)
+
+
 if __name__ == "__main__":
     unittest.main()

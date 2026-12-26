@@ -119,6 +119,7 @@ Building initramfs for 7.3.7-2-cachyos-eac
 Updated /boot/<machine-id>/linux-cachyos-eac and loader/entries/cachyos-eac.conf (7.3.7-2-cachyos-eac)
 Created firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"
 Added 0005 to the end of BootOrder (0002,0000,0005)
+Setup done. Enroll the CachyOS EAC CA and enable Secure Boot (see README), then: cachyos-eac boot
 ```
 
 **Validate:**
@@ -535,7 +536,10 @@ The workflow then regenerates the Manifests and metadata cache in a Gentoo conta
 - a package's newest version can no longer be downloaded;
 - a CachyOS release has stayed incomplete on the mirror for more than three days;
 - a package has gone from CachyOS's repository;
-- a systemd-boot version isn't of the form `<systemd version>_<n>-<release>` the ebuild's version is mapped from.
+- a systemd-boot version isn't of the form `<systemd version>_<n>-<release>` the ebuild's version is mapped from;
+- a new NVIDIA ebuild can't take its exact `nvidia-drivers` versions from CachyOS's module packages;
+- the [package table](../../README.md#packages) has no row for one of the packages, so its version wasn't updated;
+- the NVIDIA package's README has no `nvidia-drivers` versions table or kernel line to update.
 
 A complete release still gets its pull request first, as a draft. `bump.py` exits with status 3 in these cases. Details: [Checks in the bump workflow](../../scripts/tests/README.md#checks-in-the-cachyos-bump-workflow).
 
