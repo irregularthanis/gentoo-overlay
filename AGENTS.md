@@ -147,10 +147,9 @@ Copy the model's two workflows and rename everything (`sed` on the package name 
   3. A `Run summary` step with `if: always()`, copying the script's `--summary` file to `$GITHUB_STEP_SUMMARY`, so a problem that changes no file is still visible on the run page.
   4. Manifest and metadata cache with `scripts/ci-manifest.sh <category>/<package>` in the container. It refuses to run with no package, because `egencache` would then regenerate every package's entries; skip the step when there is nothing to update.
   5. Unit tests, drift and pkgcheck, each with `continue-on-error` when there are problems, so the draft still opens. The pull request text then says they were allowed to fail, not that they passed.
-  6. Check the pull request branch with `scripts/bump-branch-check.sh bump/<package>` (step `id: branch`). create-pull-request resets the branch to the run's commit, so when someone else has committed to it (a patch ported by hand, a retirement's removals), the check exits 1, and the step sets `update=false`, warns and lists those commits in the run summary. Open or update the pull request only with `steps.branch.outputs.update == 'true'`.
-  7. Open the pull request with `peter-evans/create-pull-request@v8`, with `draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}`. Plain `true` applies only when the pull request is created, so an open bump pull request that a later run finds problems in would stay ready for review; `always-true` turns it into a draft. `false` leaves a draft as it is.
-  8. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
-  9. Fail the run when there were problems.
+  6. Open the pull request with `peter-evans/create-pull-request@v8`, with `draft: ${{ steps.bump.outputs.problems == 'true' && 'always-true' || 'false' }}`. Plain `true` applies only when the pull request is created, so an open bump pull request that a later run finds problems in would stay ready for review; `always-true` turns it into a draft. `false` leaves a draft as it is.
+  7. Start CI on it with `gh workflow run <package>-ci.yml --ref bump/<package>`, and Repository CI with `gh workflow run repo-ci.yml --ref bump/<package>`. Pull requests opened with the workflow's token don't start workflows by themselves. Repository CI is started whenever the pull request is opened or updated, also when it retires the package, so that pull request still gets the required checks once its CI workflow is removed.
+  8. Fail the run when there were problems.
 
 Don't use YAML anchors. [Workflows CI](.github/workflows/workflows-ci.yml) checks the pipefail rule for every workflow.
 
@@ -198,7 +197,7 @@ Then push the branch, open the pull request and watch its CI. The build job is t
 
 ## Retiring a package
 
-When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Before that pull request is merged, remove by hand in the same branch:
+When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Finish it on a branch of your own made from the bump branch (`git fetch origin && git switch -c retire/<package> origin/bump/<package>`), and remove there:
 
 - `.github/workflows/<package>-ci.yml` and `<package>-bump.yml`
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`
@@ -209,9 +208,9 @@ When a release that Gentoo ships already has the fix, the bump script finds the 
 
 The tests in `scripts/tests/test_workflows.py` expect each package group's workflows and CI script from the packages present (`GROUPS`), so they need no edit, but they fail while any of the files above is left. Run `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` before pushing.
 
-The daily bump run leaves the branch alone once it has a commit not made by the workflow (`scripts/bump-branch-check.sh`): it warns on the run and in its summary instead of resetting the branch, so the removals, or a patch ported by hand, are kept. While it does, the pull request is no longer updated or turned into a draft, so merge or close it once it's done; the run after that starts again from main.
+Don't push to `bump/<package>` itself: create-pull-request resets that branch to the run's own commit every day, so the removals would be gone the next morning. Open a pull request from your branch, merge it once its checks pass, then close the bump pull request. The same goes for a patch that needs porting: port it on a branch made from the bump branch, open your own pull request, and close the bump one once yours is merged; the next run then finds the package up to date.
 
-The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which the bump workflow starts on it. After pushing the removals, start it again with `gh workflow run repo-ci.yml --ref bump/<package>`, so that it checks the final state.
+The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which runs on every pull request with no path filter. A pull request from your own branch starts it by itself.
 
 Tell users in the pull request to remove a `package.mask` for `<package>::gentoo` if they added one. When upstream has the fix but Gentoo hasn't shipped it, keep the package and update its README's upstream status.
 
