@@ -176,7 +176,7 @@ All of these are in the same pull request:
   - Intro bullet.
   - A "What runs where" table.
   - "Running them locally" commands and requirements.
-  - A `## <package>` section with one `###` per test file.
+  - A `## <package>` section with one `###` per test file: for a Python test file, a short paragraph and one bullet per test class naming every test in backticks (`test_every_test_is_named_in_the_readme` checks it); for a shell test, its step table.
   - The package added to the pkgcheck exceptions.
 - The package's README (step 2).
 - Links: relative paths, and every `#anchor` must exist. Check them before pushing.
