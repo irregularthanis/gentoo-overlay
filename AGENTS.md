@@ -198,14 +198,20 @@ Then push the branch, open the pull request and watch its CI. The build job is t
 
 ## Retiring a package
 
-When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Before that pull request is merged, remove by hand in the same branch:
+When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Finish it on a branch of your own made from the bump branch (`git fetch origin && git switch -c retire/<package> origin/bump/<package>`), and remove there:
 
 - `.github/workflows/<package>-ci.yml` and `<package>-bump.yml`
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`
+- For xfce4-settings, also its UI tests: `scripts/tests/xfce4-settings-ui/`, `scripts/tests/test_xfce4_settings_ui.py` and the UI shellcheck step in [repo-ci.yml](.github/workflows/repo-ci.yml)
+- Anything else a workflow still names under `scripts/` for the package: `test_workflows.py` fails on a path that no longer exists
 - The package's row in the Maintenance table in [README.md](README.md), and its sections, table, commands and pkgcheck exception in [scripts/tests/README.md](scripts/tests/README.md)
 - Any link to the package's README elsewhere
 
-The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which the bump workflow starts on it. After pushing the removals, start it again with `gh workflow run repo-ci.yml --ref bump/<package>`, so that it checks the final state.
+The tests in `scripts/tests/test_workflows.py` expect each package group's workflows and CI script from the packages present (`GROUPS`), so they need no edit, but they fail while any of the files above is left. Run `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` before pushing.
+
+Don't push to `bump/<package>` itself: create-pull-request resets that branch to the run's own commit every day, so the removals would be gone the next morning. Open a pull request from your branch, merge it once its checks pass, then close the bump pull request. The same goes for a patch that needs porting: port it on a branch made from the bump branch, open your own pull request, and close the bump one once yours is merged; the next run then finds the package up to date.
+
+The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which runs on every pull request with no path filter. A pull request from your own branch starts it by itself.
 
 Tell users in the pull request to remove a `package.mask` for `<package>::gentoo` if they added one. When upstream has the fix but Gentoo hasn't shipped it, keep the package and update its README's upstream status.
 
