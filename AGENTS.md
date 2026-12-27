@@ -24,7 +24,7 @@ Instructions for agents and contributors changing this repository. The [README](
 - **Pull requests only.** `main` is protected: every change goes through a branch and a pull request, and CI must pass. Only the owner merges. When one change depends on another that isn't merged, branch from it and say so in the pull request.
 - **Required checks.** The rules for `main` require `Scripts and tool tests` and `pkgcheck`. [Repository CI](.github/workflows/repo-ci.yml) reports both on every pull request, whatever it changes, so a pull request that only touches repository-wide files can be merged too. The package groups' CI workflows report the same two names, plus their builds, when their files change.
 - **Commit identity:** `irregularthanis <343663069+irregularthanis@users.noreply.github.com>`. No AI attribution lines (`Co-Authored-By`, "Generated with …") in commits or pull requests.
-- **Every package is keyworded `~amd64`.** Users accept it with `*/*::irregularthanis ~amd64`.
+- **Every package is keyworded `~amd64`.** Users accept the CachyOS EAC packages one by one, from the list in README.md's [Enabling the overlay](README.md#enabling-the-overlay), and each patched Gentoo package (gentoo-sources, xfce4-settings, openrgb-plugin-effects) from its own README, so nobody gets a patched build without asking. A new CachyOS EAC package goes into that list; a new patched Gentoo package gets its own accept line in its README.
 - **Docs start with a linked table of contents**: a list before the first `##` heading, or a `## Contents` section as the first one. Every link must resolve.
 - **Tests: add, never replace.** Extend coverage with new cases; don't change what an existing test asserts to make a change pass. A bug fix comes with the test that would have caught it.
 - **Heavy work runs on CI.** Builds of large packages (kernels, Qt) run in the workflows' stage3 containers, not on a workstation.
@@ -184,9 +184,10 @@ All of these are in the same pull request:
 ### 9. Checks before the pull request
 
 ```sh
-python3 -m unittest discover -s scripts/tests -p 'test_*bump.py'
-python3 -m unittest discover -s scripts/tests -p test_workflows.py
-shellcheck scripts/*.sh scripts/tests/*.sh
+python3 -m unittest discover -s scripts/tests -p 'test_*.py'   # what Repository CI runs
+shellcheck app-admin/cachyos-eac-tools/files/cachyos-eac \
+  scripts/*.sh scripts/tests/*.sh scripts/tests/fake-efibootmgr
+shellcheck -S warning scripts/tests/xfce4-settings-ui/*.sh
 scripts/tests/test_<package>.sh drift
 pkgcheck scan -k=-MasterPackageClobbered <category>/<package>   # from the checkout
 python3 scripts/<package>_bump.py --dry-run                      # "up to date"
