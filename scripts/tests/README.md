@@ -149,7 +149,7 @@ Loads the tool's functions without running a command, then checks them. 144 chec
   | Case | Expected |
   |---|---|
   | A passing EAC boot | every check `[ OK ]` (also `Firmware boot entry`), `All checks passed`, exit 0 |
-  | No firmware boot entry | fails, saying to run `cachyos-eac setup` again |
+  | No firmware boot entry | a warning, not a failure (the EAC boot works without it; only `cachyos-eac boot` needs it), saying to run `cachyos-eac setup` again |
   | PCR 7: the CA as `EV_EFI_VARIABLE_AUTHORITY` | passes |
   | PCR 7: another CA; the CA only as `db`'s contents (`EV_EFI_VARIABLE_DRIVER_CONFIG`); an empty log | fails |
   | IOMMU: an identity-mapped AMD GPU | warning, exit 0 |
@@ -249,12 +249,12 @@ Each boot has a time limit. A machine the firmware refuses waits in its boot men
 
 | Boot | ESP and firmware | Limit | Expected |
 |---|---|---|---|
-| The EAC entry | As `setup` wrote it | 10 min | The firmware starts systemd-boot, which starts the EAC kernel; the machine reaches its root filesystem, and `status` passes every check (Secure Boot, the CA in `db`, the signatures, the command line, lockdown, module signatures, kexec, BTF, IOMMU translating, PCR 7) and exits 0 |
+| The EAC entry | As `setup` wrote it | 10 min | The firmware starts systemd-boot, which starts the EAC kernel; the machine reaches its root filesystem, and `status` passes every check (Secure Boot, the CA in `db`, the signatures, the command line, lockdown, module signatures, kexec, BTF, IOMMU translating, PCR 7) and exits 0, with one warning: this boot comes through the fallback loader with fresh firmware variables, so there is no EAC firmware entry |
 | `db` without the CachyOS EAC CA | `db` holds a throwaway CA instead | 1 min | The firmware refuses systemd-boot (`Access Denied`); no kernel starts |
 | The kernel signed only by another key | CachyOS's signature removed (`sbattach --remove`), signed by a test key (`sbsign`) | 1 min | systemd-boot starts; the firmware refuses the kernel (`Access denied`) |
 | The kernel with a second signature next to CachyOS's | Signed again by the test key | 10 min | The firmware starts it; `status` fails it (`2 signatures, EAC needs the CachyOS signature only`) and exits 1 |
 | An EFI program as the initramfs, like the unified kernel image of [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1) | The kernel copied over the initramfs | 5 min | The kernel starts, can't unpack the initramfs and panics without a root filesystem |
-| `setup`, `boot` and `remove` with the firmware's boot variables (two boots) | Both markers; the ESP and OVMF's variables are kept from the first boot to the second | 10 min each | First boot: `setup` creates the firmware entry `Easy Anti-Cheat (CachyOS kernel)` and puts it last in `BootOrder`, and `boot` sets `BootNext` to it and restarts through `systemctl reboot`. Second boot: `BootCurrent` is the new entry and `BootNext` is used up. The entry is still in `BootOrder` (OVMF reorders it at boot, so "last" is checked after `setup`). `status` passes, and `remove` deletes the firmware entry and the EAC files from the ESP |
+| `setup`, `boot` and `remove` with the firmware's boot variables (two boots) | Both markers; the ESP and OVMF's variables are kept from the first boot to the second | 10 min each | First boot: `setup` creates the firmware entry `Easy Anti-Cheat (CachyOS kernel)` and puts it last in `BootOrder`, and `boot` sets `BootNext` to it and restarts through `systemctl reboot`. Second boot: `BootCurrent` is the new entry and `BootNext` is used up. The entry is still in `BootOrder` (OVMF reorders it at boot, so "last" is checked after `setup`). `status` passes and finds the firmware entry, and `remove` deletes the firmware entry and the EAC files from the ESP |
 
 The boots that must be clean (the EAC entry, the double-signed kernel and both firmware-variable boots) are also checked for kernel faults on the serial console: a `WARN()` (`[ cut here ]`, `WARNING: CPU:`), `Call Trace:`, `BUG:`, `Oops:` or `Kernel panic`. One of them fails the run.
 

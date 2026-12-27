@@ -451,7 +451,7 @@ cmd_status() {
 	if [[ -n $(firmware_entry 2>/dev/null) ]]; then
 		pass "Firmware boot entry \"$LABEL\""
 	else
-		fail "No firmware boot entry \"$LABEL\"; run cachyos-eac setup again to recreate it"
+		warn "No firmware boot entry \"$LABEL\"; run cachyos-eac setup again to recreate it"
 	fi
 
 	local ekv newest

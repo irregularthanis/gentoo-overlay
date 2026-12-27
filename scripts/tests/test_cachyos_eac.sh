@@ -606,8 +606,8 @@ if command -v tpm2_eventlog >/dev/null && command -v python3 >/dev/null && comma
 	expect_line "status: a passing EAC boot exits 0" "rc=0" "$out"
 	expect_line "status: the firmware boot entry passes" "[ OK ] Firmware boot entry \"$LABEL\"" "$out"
 	out=$(FAKE_FW="" status_out)
-	expect_line "status: a missing firmware boot entry fails and says to run setup again" \
-		"[FAIL] No firmware boot entry \"$LABEL\"; run cachyos-eac setup again to recreate it" "$out"
+	expect_line "status: a missing firmware boot entry warns and says to run setup again" \
+		"[WARN] No firmware boot entry \"$LABEL\"; run cachyos-eac setup again to recreate it" "$out"
 	mk_sysroot; out=$(status_out)
 	expect_line "status: PCR 7 log with the CA as the authority passes" \
 		"[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)" "$out"
