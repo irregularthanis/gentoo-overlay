@@ -24,7 +24,7 @@ Instructions for agents and contributors changing this repository. The [README](
 - **Pull requests only.** `main` is protected: every change goes through a branch and a pull request, and CI must pass. Only the owner merges. When one change depends on another that isn't merged, branch from it and say so in the pull request.
 - **Required checks.** The rules for `main` require `Scripts and tool tests` and `pkgcheck`. [Repository CI](.github/workflows/repo-ci.yml) reports both on every pull request, whatever it changes, so a pull request that only touches repository-wide files can be merged too. The package groups' CI workflows report the same two names, plus their builds, when their files change.
 - **Commit identity:** `irregularthanis <343663069+irregularthanis@users.noreply.github.com>`. No AI attribution lines (`Co-Authored-By`, "Generated with …") in commits or pull requests.
-- **Every package is keyworded `~amd64`.** Users accept the CachyOS EAC packages one by one, from the list in README.md's [Enabling the overlay](README.md#enabling-the-overlay), and each patched Gentoo package (gentoo-sources, xfce4-settings, openrgb-plugin-effects) from its own README, so nobody gets a patched build without asking. A new CachyOS EAC package goes into that list; a new patched Gentoo package gets its own accept line in its README.
+- **Every package is keyworded `~amd64`.** Users accept the CachyOS EAC packages one by one, from the list in README.md's [Enabling the overlay](README.md#enabling-the-overlay), and each patched Gentoo package (xfce4-settings, openrgb-plugin-effects) from its own README, so nobody gets a patched build without asking. A new CachyOS EAC package goes into that list; a new patched Gentoo package gets its own accept line in its README.
 - **Docs start with a linked table of contents**: a list before the first `##` heading, or a `## Contents` section as the first one. Every link must resolve.
 - **Tests: add, never replace.** Extend coverage with new cases; don't change what an existing test asserts to make a change pass. A bug fix comes with the test that would have caught it.
 - **Heavy work runs on CI.** Builds of large packages (kernels, Qt) run in the workflows' stage3 containers, not on a workstation.
@@ -48,7 +48,7 @@ A patched Gentoo package is Gentoo's ebuild, copied unchanged except for `KEYWOR
 |---|---|---|
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | Gentoo's ebuild has no `PATCHES` list and no `files/` | The basic pattern: release tarball from `SRC_URI`, patch ported with no fuzz. Its bump script writes the block as `PATCHES=(` and stops with a problem if Gentoo's ebuild ever gets its own list; then port the `PATCHES+=(` placement from openrgb-plugin-effects |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | Gentoo's ebuild applies patches from its own `files/` | Copies of Gentoo's `files/`, kept in sync; Gentoo's patches applied before ours when porting |
-| [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | The sources are assembled by an eclass (genpatches), are too large to unpack in Python, or every version is its own slot | Porting on a tree Portage prepares (`ebuild … prepare`), so the bump script runs in the stage3 container; follows `~amd64`; keeps several versions, one per Gentoo version still in the tree, and follows each kernel series; a compile step in CI |
+| [`sys-kernel/gentoo-sources`](https://github.com/irregularthanis/gentoo-overlay/tree/b9e1fcb/sys-kernel/gentoo-sources) (retired once Gentoo's kernels had the fix; the link is its last version) | The sources are assembled by an eclass (genpatches), are too large to unpack in Python, or every version is its own slot | Porting on a tree Portage prepares (`ebuild … prepare`), so the bump script runs in the stage3 container; follows `~amd64`; keeps several versions, one per Gentoo version still in the tree, and follows each kernel series; a compile step in CI |
 
 Do the steps below on one branch, in one pull request.
 
@@ -56,7 +56,7 @@ Do the steps below on one branch, in one pull request.
 
 Ask the owner, with a recommendation, before you start:
 
-- **Which Gentoo versions.** For a single-slot package, one version: Gentoo's newest amd64-stable ebuild (xfce4-settings, openrgb-plugin-effects). For a package where every version is its own slot, such as kernels, keep each overlay version while Gentoo has it and follow each series (gentoo-sources), keyworded for amd64 stable or `~amd64` when Gentoo has it only as `~amd64`.
+- **Which Gentoo versions.** For a single-slot package, one version: Gentoo's newest amd64-stable ebuild (xfce4-settings, openrgb-plugin-effects). For a package where every version is its own slot, such as kernels, keep each overlay version while Gentoo has it and follow each series (as the retired gentoo-sources did), keyworded for amd64 stable or `~amd64` when Gentoo has it only as `~amd64`.
 - **Which form of the patch.** Prefer the change exactly as upstream accepted it. The bump script detects that a release has the fix by applying the patch in reverse, which only works if the patch matches upstream's code.
 - **How far CI goes.** Build and install the package, and check the fix in what was built, not just that the patch applied.
 
@@ -80,10 +80,10 @@ Ask the owner, with a recommendation, before you start:
 - **`Manifest`:** Gentoo's `DIST` lines for this version only.
 - **`metadata.xml`:** maintainer `irregularthanis` (`evil.arthanis@gmail.com`), a `longdescription` saying it is Gentoo's package plus the fix, Gentoo's `<use>` flags and `<upstream>` remote-ids.
 - **`README.md`** with a linked ToC and these lines, which the bump script and its tests rely on:
-  - ``Current version: **<pvr>**, from Gentoo's `<gentoo ebuild name>`.`` For a package keeping several versions (gentoo-sources): ``Current versions: **<pvr>** (from Gentoo's `<name>`), …`` and `Gentoo versions with the fix: none yet.`
-  - A `## Changes` list whose first entry is `- **<pvr>:** …`. A package keeping several versions (gentoo-sources) can also start it with `- **<pvr>** retired: …`, when the bump retires a version and adds none; it still has a `- **<pvr>:**` entry for its newest version.
+  - ``Current version: **<pvr>**, from Gentoo's `<gentoo ebuild name>`.`` For a package keeping several versions (the retired gentoo-sources): ``Current versions: **<pvr>** (from Gentoo's `<name>`), …`` and `Gentoo versions with the fix: none yet.`
+  - A `## Changes` list whose first entry is `- **<pvr>:** …`. A package keeping several versions (the retired gentoo-sources) can also start it with `- **<pvr>** retired: …`, when the bump retires a version and adds none; it still has a `- **<pvr>:**` entry for its newest version.
 
-  Model it on an existing package README. Cover the bug, what the patch changes, where it is upstream (links to the commit or merge request, issue and review, and its status with a date), installing (including removing an `/etc/portage/patches` copy), how it takes precedence over Gentoo's package, following Gentoo (with the command to run the bump by hand), tests, and changes. Check the slot: most packages have one slot, so the overlay's version replaces Gentoo's, but gentoo-sources has `SLOT="${PVR}"`, so the two sit side by side.
+  Model it on an existing package README. Cover the bug, what the patch changes, where it is upstream (links to the commit or merge request, issue and review, and its status with a date), installing (including removing an `/etc/portage/patches` copy), how it takes precedence over Gentoo's package, following Gentoo (with the command to run the bump by hand), tests, and changes. Check the slot: most packages have one slot, so the overlay's version replaces Gentoo's, but a kernel package such as the retired gentoo-sources has `SLOT="${PVR}"`, so the two sit side by side.
 
 ### 3. The bump script
 
@@ -121,7 +121,7 @@ Exit status 3 means "needs attention". The workflow then opens a **draft** pull 
 | `resolve` | `emerge --pretend` picks `<package>-<pvr>::irregularthanis` |
 | `build` / `install` | `emerge --oneshot`; the build log shows `Applying <patch>` |
 | `check-installed` | The package is installed from the overlay and owns its main files; the fix is in what was built (`FEATURES=keepwork` sources, files inside the binary, the installed tree) |
-| Optional extra | Whatever proves the fix compiles and works without the hardware. gentoo-sources compiles the amdgpu driver and fails on a warning in the patched file |
+| Optional extra | Whatever proves the fix compiles and works without the hardware. The retired gentoo-sources compiled the amdgpu driver and failed on a warning in the patched file |
 
 It must pass shellcheck. Exit non-zero on any failed check, with `::error::` lines for GitHub.
 
@@ -221,7 +221,7 @@ Tell users in the pull request to remove a `package.mask` for `<package>::gentoo
 - **Fuzz.** Gentoo's patches get `patch`'s default fuzz, as `eapply` gives them. Ours gets `--fuzz=0` and is written again after every port, so it never drifts.
 - **Thin Manifests.** `${FILESDIR}` is the overlay's directory, so a Gentoo patch the ebuild applies must be copied into `files/`, and the bump script must keep those copies in sync.
 - **Gentoo ebuilds can miss build dependencies.** xfce4-settings 4.20.5 lacks `dev-util/glib-utils`. Install the missing package in the build test's `setup` and mention it in the package README; file a Gentoo bug only with the owner's OK.
-- **Slots.** Check `SLOT` in Gentoo's metadata cache. gentoo-sources uses `${PVR}`, so the overlay's version is installed next to Gentoo's rather than replacing it, and the revision appears in the kernel's name (`-gentoo-r100`).
+- **Slots.** Check `SLOT` in Gentoo's metadata cache. The retired gentoo-sources used `${PVR}`, so the overlay's version was installed next to Gentoo's rather than replacing it, and the revision appeared in the kernel's name (`-gentoo-r100`).
 - **GitHub's default step shell is `bash -e` without pipefail.** `script | tee log || rc=$?` records `tee`'s status. Add `set -o pipefail` to any such step; [`test_workflows.py`](scripts/tests/test_workflows.py) enforces it.
 - **Workflows started by the workflow token** don't trigger other workflows. Start CI with `gh workflow run`.
 - **egencache and the system repos.conf:** see [step 7](#7-manifest-and-metadata-cache).
