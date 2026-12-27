@@ -207,7 +207,8 @@ cmd_sync_loader() {
 	esp=$(find_esp); dir=$esp/EFI/cachyos-eac
 	check_cachyos_only "$SDBOOT"
 	install -d "$dir"
-	install -m644 "$SDBOOT" "$dir/systemd-bootx64.efi.new"
+	install -m644 "$SDBOOT" "$dir/systemd-bootx64.efi.new" ||
+		{ rm -f "$dir/systemd-bootx64.efi.new"; die "copying the loader to $dir failed (is the ESP full?)"; }
 	mv -f "$dir/systemd-bootx64.efi.new" "$dir/systemd-bootx64.efi"
 	echo "Updated $dir/systemd-bootx64.efi"
 }
@@ -267,8 +268,14 @@ cmd_sync() {
 	dracut --force --no-uefi --kver "$kv" "${DRACUT_ARGS[@]}" "$tmp/initramfs" >/dev/null
 
 	install -d "$dir"
-	install -m644 "$MODULES_DIR/$kv/vmlinuz" "$dir/vmlinuz.new"
-	install -m644 "$tmp/initramfs" "$dir/initramfs.new"
+	# The old kernel stays until the new one is complete, so an update needs room
+	# for both. When the copy fails (a full ESP), the partial files are removed,
+	# so they don't keep the ESP full, and the entry keeps booting the old kernel.
+	if ! install -m644 "$MODULES_DIR/$kv/vmlinuz" "$dir/vmlinuz.new" ||
+	   ! install -m644 "$tmp/initramfs" "$dir/initramfs.new"; then
+		rm -f "$dir/vmlinuz.new" "$dir/initramfs.new"
+		die "copying $kv to $dir failed; the entry still boots the old kernel. Is the ESP full? An update needs room for the old and new kernel side by side"
+	fi
 	mv -f "$dir/vmlinuz.new" "$dir/vmlinuz"
 	mv -f "$dir/initramfs.new" "$dir/initramfs"
 
@@ -348,7 +355,7 @@ cmd_boot() {
 	# The files stay on the ESP even when it is not mounted, so rc 2 is fine here
 	local rc=0; is_set_up || rc=$?
 	[[ $rc -ne 1 ]] || die "run cachyos-eac setup first"
-	num=$(firmware_entry); [[ -n $num ]] || die "no firmware entry \"$LABEL\""
+	num=$(firmware_entry); [[ -n $num ]] || die "no firmware entry \"$LABEL\"; run cachyos-eac setup again to recreate it"
 	efibootmgr --quiet --bootnext "$num"
 	echo "BootNext set to $num; rebooting"
 	"${REBOOT[@]}"
@@ -357,10 +364,14 @@ cmd_boot() {
 cmd_remove() {
 	need_root
 	local esp num dir
+	# Before deleting anything: without the firmware's boot entries (no
+	# efivarfs, e.g. in a chroot) the firmware entry couldn't be found or removed
+	efibootmgr >/dev/null || die "can't read the firmware boot entries (efivarfs not mounted?)"
 	esp=$(find_esp)
 	# Only delete files this tool created, then the directories if they are empty
 	dir=$(entry_dir "$esp")
 	rm -f "$dir/vmlinuz" "$dir/initramfs" "$esp/EFI/cachyos-eac/systemd-bootx64.efi" \
+		"$dir/vmlinuz.new" "$dir/initramfs.new" "$esp/EFI/cachyos-eac/systemd-bootx64.efi.new" \
 		"$esp/loader/entries/cachyos-eac.conf"
 	rmdir "$dir" "$esp/EFI/cachyos-eac" 2>/dev/null || true
 	# setup created loader/entries if it wasn't there; its presence changes how
@@ -435,6 +446,13 @@ cmd_status() {
 			fail "$f: not signed by the CachyOS EAC CA"
 		fi
 	done
+
+	# A BIOS update or CMOS reset can delete it; setup creates it again
+	if [[ -n $(firmware_entry 2>/dev/null) ]]; then
+		pass "Firmware boot entry \"$LABEL\""
+	else
+		warn "No firmware boot entry \"$LABEL\"; run cachyos-eac setup again to recreate it"
+	fi
 
 	local ekv newest
 	ekv=$(entry_kv "$esp" || true)

@@ -34,7 +34,7 @@ Before copying anything, `setup`, `sync` and `sync-loader` check that the kernel
 
 ## Example output
 
-Output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU). The final summary lines of `status`, the "from the normal boot" example, the `The EAC entry boots` line (added in 0.9) and the NVIDIA refusal are written from the tool's messages rather than copied from a run.
+Output from the test machine (ESP mounted at `/boot`, EAC kernel 7.3.7-2, AMD GPU). The final summary lines of `status`, the "from the normal boot" example, the `The EAC entry boots` line (added in 0.9), the `Firmware boot entry` line (added in 0.14) and the NVIDIA refusal are written from the tool's messages rather than copied from a run.
 
 ### `cachyos-eac setup`
 
@@ -91,6 +91,7 @@ Run in the EAC boot, with Secure Boot on and the CA enrolled:
 [ OK ] CachyOS EAC CA is enrolled in db
 [ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
 [ OK ] /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] Firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"
 [ OK ] The EAC entry boots 7.3.7-2-cachyos-eac
 [ OK ] lockdown=integrity
 [ OK ] lsm=landlock,lockdown,yama,integrity,bpf
@@ -134,6 +135,7 @@ Outside the EAC entry, `status` checks only the firmware and the boot files, the
 [ OK ] CachyOS EAC CA is enrolled in db
 [ OK ] /boot/EFI/cachyos-eac/systemd-bootx64.efi: CachyOS signature only
 [ OK ] /boot/2ef8c4a198df41c981a5346dd04115fb/linux-cachyos-eac/vmlinuz: CachyOS signature only
+[ OK ] Firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"
 [ OK ] The EAC entry boots 7.3.7-2-cachyos-eac
 
 Not running the EAC kernel; boot it with: cachyos-eac boot
@@ -188,6 +190,7 @@ The only difference is how `cachyos-eac boot` reboots: `reboot` instead of `syst
 | TPM | `/sys/class/tpm/tpm0` is TPM 2.0 with an active SHA-256 PCR bank |
 | CA in db | the exact CachyOS EAC CA certificate is in the firmware's `db` variable. Without a `db` variable (keys cleared, Setup Mode), it says so |
 | Boot files | systemd-boot and the kernel on the ESP each carry **one** signature, and its certificate chains to the CachyOS EAC CA |
+| Firmware entry | the firmware has the EAC boot entry (a BIOS update or CMOS reset can delete it; `setup` creates it again). Missing, it is a warning: the EAC entry still boots from the firmware's boot menu if listed there, and only `cachyos-eac boot` needs it |
 | Loader entry | the kernel version the entry boots is still installed; a warning if a newer EAC kernel is installed (with a note when the NVIDIA guard holds it back) |
 | Command line | each EAC option is present with the right value (only checked in the EAC boot) |
 | Kernel | lockdown is `integrity`, `bpf` is an active LSM, `sig_enforce` is `Y`, `kexec_load_disabled` is 1, BTF exists |
@@ -207,6 +210,7 @@ In firmware NVRAM: a boot entry labelled "Easy Anti-Cheat (CachyOS kernel)", app
 
 ## Changes
 
+- **0.14:** A failed copy to the ESP (a full ESP: an update needs room for the old and new kernel side by side) removes its partial `.new` files and says so; the entry keeps booting the old kernel. 0.13 left them, which kept the ESP full. `remove` deletes such leftovers too, and stops before deleting anything when it can't read the firmware's boot entries (no efivarfs), where 0.13 deleted the files and said the firmware entry was gone too. `status` checks the firmware boot entry, which a BIOS update can delete (a warning when missing), and `boot` says to run `setup` again when it's missing.
 - **0.13:** An automounted ESP is found. With `x-systemd.automount`, or the automount systemd's GPT auto-generator sets up for `/efi` and `/boot`, `findmnt` lists an `autofs` entry for the mount point before the vfat one, and 0.12 looked only at the first: `setup`, `sync` and `sync-loader` said "no mounted ESP found", `is-set-up` returned 2, and the ebuilds asked you to mount an ESP that was mounted. `setup` also checks that the ESP has a device before it copies anything. Removing the package while the EAC entry is set up warns that the firmware entry and the files on the ESP stay, and how to remove them with `cachyos-eac remove`.
 - **0.12:** `setup` and `sync` fail when the command line has no `root=`, before they change anything on the ESP. 0.11 printed the error, then replaced the kernel and initramfs, wrote the loader entry with an empty `options` line (no root and none of the EAC options) and exited 0, so the ebuilds' "sync failed" warning never showed.
 - **0.11:** `USE=-systemd` for OpenRC and other inits: `boot` reboots with `reboot` ([Without systemd](#without-systemd)). `dracut` runs with `--no-uefi`, so `uefi="yes"` in `dracut.conf` no longer turns the initramfs into a unified kernel image, which made the EAC kernel panic. `setup` reuses an existing firmware entry for the EAC loader under another name instead of adding a second one, and warns instead of failing when the firmware rejects the new `BootOrder`. `status` says when there is no `db` variable at all (Secure Boot keys cleared) instead of calling it unreadable. All reported in [#1](https://github.com/irregularthanis/gentoo-overlay/issues/1).

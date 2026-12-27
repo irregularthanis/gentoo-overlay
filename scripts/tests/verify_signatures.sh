@@ -42,6 +42,11 @@ CA=$WORK/key/usr/share/cachyos-eac/cachyos-eac-ca.crt
 fpr=$(openssl x509 -in "$CA" -noout -fingerprint -sha256); fpr=${fpr#*=}
 [[ -n $want_fpr && $fpr == "$want_fpr" ]] || { echo "FAIL CA fingerprint $fpr, ebuild pins $want_fpr"; exit 1; }
 echo "ok   CA fingerprint matches the signing-key ebuild"
+# The .der is what sbctl enrolls into db: the same certificate as the .crt
+if ! openssl x509 -in "$CA" -outform DER | cmp -s - "${CA%.crt}.der"; then
+	echo "FAIL ${CA%.crt}.der is not the pinned CA certificate"; exit 1
+fi
+echo "ok   the CA's .der is the pinned certificate"
 
 checked=0 failed=0
 for f in "$DISTDIR"/cachyos-eac-kernel-bin-*.tar.zst "$DISTDIR"/systemd-boot-cachyos-signed-bin-*.tar.zst; do

@@ -328,7 +328,11 @@ phase_boot() {
 	t_check "status: the IOMMU translates" grep -qxF '[ OK ] IOMMU translating' <(status_lines "$log")
 	t_check "status: PCR 7 shows the CachyOS EAC CA verifying this boot" \
 		grep -qxF '[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)' <(status_lines "$log")
-	t_check "status: All checks passed" grep -qxF 'All checks passed' <(status_lines "$log")
+	# This boot comes through the fallback loader with fresh firmware
+	# variables, so there is no EAC firmware entry: a warning, not a failure
+	t_check "status: no firmware boot entry is a warning" \
+		grep -qxF '[WARN] No firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"; run cachyos-eac setup again to recreate it' <(status_lines "$log")
+	t_check "status: No failures, 1 warning(s)" grep -qxF 'No failures, 1 warning(s)' <(status_lines "$log")
 	t_check "status exited 0" grep -qx "$MARK status end rc=0" <(tr -d '\r' < "$log")
 
 	t_check "the console shows the kernel's messages (Linux version)" grep -q "Linux version" <(console "$log")
@@ -415,6 +419,8 @@ phase_boot() {
 	t_check "BootNext was used up" lacks "^$MARK firmware .*BootNext:" "$log"
 	t_check "the EAC entry is still in BootOrder" grep -qE "^$MARK firmware .*BootOrder: ([0-9A-F]{4},)*$num(,|$| )" <(console "$log")
 	t_check "status passes in the boot from the firmware entry" grep -qx "$MARK status end rc=0" <(console "$log")
+	t_check "status finds the firmware entry setup created" \
+		grep -qxF '[ OK ] Firmware boot entry "Easy Anti-Cheat (CachyOS kernel)"' <(status_lines "$log")
 	t_check "remove in the machine succeeds" grep -qx "$MARK remove end rc=0" <(console "$log")
 	t_check "remove deletes the firmware entry" \
 		lacks "^Boot$num" <(console "$log" | sed -n "/^$MARK remove end/,/^$MARK esp/p")

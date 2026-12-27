@@ -198,7 +198,7 @@ Then push the branch, open the pull request and watch its CI. The build job is t
 
 ## Retiring a package
 
-When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Finish it on a branch of your own made from the bump branch (`git fetch origin && git switch -c retire/<package> origin/bump/<package>`), and remove there:
+When a release that Gentoo ships already has the fix, the bump script finds the patch applies in reverse. For a single-version package, it removes the package directory, its cache entries and its README table row, and its workflow opens a **draft** pull request and fails. A package keeping several versions (gentoo-sources) records the fixed version instead and keeps its older versions; the draft removing it comes when Gentoo removes the last one. Finish it on a branch of your own made from `main` (`git fetch origin && git switch -c retire/<package> origin/main`): the bump branch is reset by every run. Redo the bot's removals there (the package directory, its cache entries and its README table row), and also remove:
 
 - `.github/workflows/<package>-ci.yml` and `<package>-bump.yml`
 - `scripts/<package>_bump.py`, `scripts/tests/test_<package>_bump.py` and `scripts/tests/test_<package>.sh`
@@ -209,7 +209,7 @@ When a release that Gentoo ships already has the fix, the bump script finds the 
 
 The tests in `scripts/tests/test_workflows.py` expect each package group's workflows and CI script from the packages present (`GROUPS`), so they need no edit, but they fail while any of the files above is left. Run `python3 -m unittest discover -s scripts/tests -p 'test_*.py'` before pushing.
 
-Don't push to `bump/<package>` itself: create-pull-request resets that branch to the run's own commit every day, so the removals would be gone the next morning. Open a pull request from your branch, merge it once its checks pass, then close the bump pull request. The same goes for a patch that needs porting: port it on a branch made from the bump branch, open your own pull request, and close the bump one once yours is merged; the next run then finds the package up to date.
+Don't push to `bump/<package>` itself: create-pull-request resets that branch to the run's own commit every day, so the removals would be gone the next morning. Open a pull request from your branch, merge it once its checks pass, then close the bump pull request and delete its branch (`git push origin --delete bump/<package>`). The same goes for a patch that needs porting: port it on a branch made from the bump branch, open your own pull request, and close the bump one once yours is merged; the next run then finds the package up to date.
 
 The package's CI workflow is gone once those files are removed, so the pull request's required checks come from [Repository CI](.github/workflows/repo-ci.yml), which runs on every pull request with no path filter. A pull request from your own branch starts it by itself.
 

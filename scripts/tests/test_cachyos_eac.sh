@@ -280,6 +280,55 @@ dracut_args_in_sync() ( # prints the arguments cmd_sync passed to dracut
 args=$(dracut_args_in_sync)
 if [[ " $args " == *" --no-uefi "* ]]; then ok "sync: dracut runs with --no-uefi"; else nok "sync: dracut runs with --no-uefi (got: $args)"; fi
 if [[ " $args " == *" --hostonly "* ]]; then ok "sync: DRACUT_ARGS still reach dracut"; else nok "sync: DRACUT_ARGS still reach dracut (got: $args)"; fi
+
+# A copy that fails, as on a full ESP (an update needs room for the old and
+# new kernel side by side), removes its partial files and keeps the old
+# kernel. 0.13 left vmlinuz.new and a partial initramfs.new on the ESP, which
+# then stayed full.
+full_esp_install() { # install, failing for a file ending in $FULL_AT after writing part of it
+	if [[ ${*: -1} == *"$FULL_AT" ]]; then echo partial > "${*: -1}"; return 1; fi
+	command install "$@"
+}
+sync_full_esp() (
+	set -e
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	find_esp() { echo "$FAKE/esp"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	dracut() { : > "${*: -1}"; }
+	install() { full_esp_install "$@"; }
+	FULL_AT=initramfs.new CMDLINE="root=UUID=abc ro" KERNEL_DIR=""
+	cmd_sync 7.3.8-1-cachyos-eac >/dev/null 2>&1
+)
+printf 'title   x\nversion 7.3.7-2-cachyos-eac\n' > "$FAKE/esp/loader/entries/cachyos-eac.conf"
+echo "previous kernel" > "$ESP_KDIR/vmlinuz"
+expect_fail "sync: fails when the copy to the ESP fails (full ESP)" sync_full_esp
+expect_eq "sync: after a failed copy the entry still boots the old kernel" "7.3.7-2-cachyos-eac" "$(entry_kv "$FAKE/esp")"
+expect_eq "sync: after a failed copy the old kernel is still on the ESP" "previous kernel" "$(cat "$ESP_KDIR/vmlinuz")"
+if compgen -G "$ESP_KDIR/*.new" >/dev/null; then
+	nok "sync: a failed copy leaves no .new files on the ESP (found: $(cd "$ESP_KDIR" && echo *.new))"
+else
+	ok "sync: a failed copy leaves no .new files on the ESP"
+fi
+loader_full_esp() (
+	set -e
+	need_root() { :; }
+	check_cachyos_only() { :; }
+	find_esp() { echo "$FAKE/esp"; }
+	install() { full_esp_install "$@"; }
+	FULL_AT=.efi.new SDBOOT=$WORK/sdboot.efi
+	cmd_sync_loader >/dev/null 2>&1
+)
+mkdir -p "$FAKE/esp/EFI/cachyos-eac"
+echo "previous loader" > "$FAKE/esp/EFI/cachyos-eac/systemd-bootx64.efi"
+expect_fail "sync-loader: fails when the copy to the ESP fails (full ESP)" loader_full_esp
+expect_eq "sync-loader: after a failed copy the old loader is still on the ESP" "previous loader" \
+	"$(cat "$FAKE/esp/EFI/cachyos-eac/systemd-bootx64.efi")"
+if [[ -e $FAKE/esp/EFI/cachyos-eac/systemd-bootx64.efi.new ]]; then
+	nok "sync-loader: a failed copy leaves no .new file on the ESP"
+else
+	ok "sync-loader: a failed copy leaves no .new file on the ESP"
+fi
 MODULES_DIR=/lib/modules
 
 # --- firmware_entry, append_boot_order (fake-efibootmgr) ------------------
@@ -382,7 +431,55 @@ boot_in_fake() ( # runs cmd_boot with REBOOT replaced; prints what it ran
 out=$(boot_in_fake)
 if [[ $out == *REBOOTED* ]]; then ok "boot: runs the REBOOT command"; else nok "boot: runs the REBOOT command (got: $out)"; fi
 expect_eq "boot: sets BootNext before rebooting" "BootNext: 0003" "$(grep '^BootNext:' "$FAKE_EFI")"
+printf 'BootOrder: 0000\n%s\n' "$GENTOO_ENTRY" > "$FAKE_EFI"
+out=$(boot_in_fake)
+if [[ $out == *"run cachyos-eac setup again to recreate it"* ]]; then
+	ok "boot: without a firmware entry it says to run setup again"
+else
+	nok "boot: without a firmware entry it says to run setup again (got: $out)"
+fi
 efibootmgr() { echo "test: blocked the real efibootmgr $*" >&2; return 99; }
+unset FAKE_EFI
+
+# --- remove --------------------------------------------------------------
+
+RM=$WORK/esp-remove RM_K=$WORK/esp-remove/0123456789abcdef0123456789abcdef/linux-cachyos-eac
+mk_remove_esp() { # the files setup and sync create, plus a failed update's .new files
+	mkdir -p "$RM_K" "$RM/EFI/cachyos-eac" "$RM/loader/entries"
+	: > "$RM_K/vmlinuz"; : > "$RM_K/initramfs"; : > "$RM_K/vmlinuz.new"; : > "$RM_K/initramfs.new"
+	: > "$RM/EFI/cachyos-eac/systemd-bootx64.efi"; : > "$RM/EFI/cachyos-eac/systemd-bootx64.efi.new"
+	: > "$RM/loader/entries/cachyos-eac.conf"
+}
+remove_in_fake() (
+	set -e
+	need_root() { :; }
+	find_esp() { echo "$RM"; }
+	machine_id() { echo 0123456789abcdef0123456789abcdef; }
+	efibootmgr() { "$ROOT/scripts/tests/fake-efibootmgr" "$@"; }
+	KERNEL_DIR=""
+	cmd_remove >/dev/null 2>&1
+)
+export FAKE_EFI=$WORK/efivars-remove
+mk_remove_esp
+printf 'BootOrder: 0000,0003\n%s\nBoot0003* Easy Anti-Cheat (CachyOS kernel)\tHD(1,GPT)/\\EFI\\cachyos-eac\\systemd-bootx64.efi\n' \
+	"$GENTOO_ENTRY" > "$FAKE_EFI"
+expect_rc "remove: succeeds" 0 remove_in_fake
+if [[ -e $RM_K || -e $RM/EFI/cachyos-eac || -e $RM/loader ]]; then
+	nok "remove: deletes a failed update's .new files too, so no directory is left"
+else
+	ok "remove: deletes a failed update's .new files too, so no directory is left"
+fi
+if grep -q '^Boot0003' "$FAKE_EFI"; then nok "remove: deletes the firmware entry"; else ok "remove: deletes the firmware entry"; fi
+# Without EFI variables (a chroot without efivarfs) the firmware entry can't be
+# found: 0.13 deleted the files, skipped the entry and said both were removed
+rm -f "$FAKE_EFI"
+mk_remove_esp
+expect_fail "remove: fails when the firmware's boot entries can't be read" remove_in_fake
+if [[ -e $RM_K/vmlinuz && -e $RM/loader/entries/cachyos-eac.conf ]]; then
+	ok "remove: deletes nothing when the boot entries can't be read"
+else
+	nok "remove: deletes nothing when the boot entries can't be read"
+fi
 unset FAKE_EFI
 
 # --- status: the CA in db ------------------------------------------------
@@ -488,6 +585,7 @@ status_out() ( # runs status against the fake tree; prints its output, then "rc=
 	count_sigs() { echo 1; }
 	signed_by_ca() { return 0; }
 	uname() { echo "${FAKE_UNAME:-7.3.8-1-cachyos-eac}"; }
+	firmware_entry() { echo "${FAKE_FW-0003}"; }
 	SYSROOT=$ST/root MODULES_DIR=$ST/modules CA=$WORK/stca.pem KERNEL_DIR=""
 	( cmd_status ) 2>&1   # summary() exits: keep that inside
 	echo "rc=$?"
@@ -506,6 +604,11 @@ if command -v tpm2_eventlog >/dev/null && command -v python3 >/dev/null && comma
 	mk_sysroot; out=$(status_out)
 	expect_line "status: a passing EAC boot ends with All checks passed" "All checks passed" "$out"
 	expect_line "status: a passing EAC boot exits 0" "rc=0" "$out"
+	expect_line "status: the firmware boot entry passes" "[ OK ] Firmware boot entry \"$LABEL\"" "$out"
+	out=$(FAKE_FW="" status_out)
+	expect_line "status: a missing firmware boot entry warns and says to run setup again" \
+		"[WARN] No firmware boot entry \"$LABEL\"; run cachyos-eac setup again to recreate it" "$out"
+	mk_sysroot; out=$(status_out)
 	expect_line "status: PCR 7 log with the CA as the authority passes" \
 		"[ OK ] Boot verified by the CachyOS EAC CA (PCR 7 event log)" "$out"
 	expect_line "status: IOMMU groups that translate pass" "[ OK ] IOMMU translating" "$out"

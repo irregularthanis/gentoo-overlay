@@ -407,6 +407,86 @@ class SdbootPostinst(unittest.TestCase):
         self.assertIn("In that system, run: cachyos-eac sync-loader", out)
 
 
+class SigningKeyPrepare(unittest.TestCase):
+    """The signing-key ebuild's src_prepare: the .crt has the pinned
+    fingerprint, and the .der, which sbctl enrolls, is the same certificate.
+    A throwaway CA stands in, with CA_FPR set to its fingerprint."""
+
+    def prepare(self, der_from_other=False):
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, work)
+        ca = work / "usr" / "share" / "cachyos-eac"
+        ca.mkdir(parents=True)
+
+        def cert(name):
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", f"/CN={name}",
+                            "-days", "1", "-keyout", str(work / f"{name}.key"), "-out", str(work / f"{name}.crt")],
+                           check=True, capture_output=True)
+            return work / f"{name}.crt"
+        crt = cert("ca")
+        (ca / "cachyos-eac-ca.crt").write_bytes(crt.read_bytes())
+        der_src = cert("other") if der_from_other else crt
+        subprocess.run(["openssl", "x509", "-in", str(der_src), "-outform", "DER",
+                        "-out", str(ca / "cachyos-eac-ca.der")], check=True)
+        fpr = subprocess.run(["openssl", "x509", "-in", str(crt), "-noout", "-fingerprint", "-sha256"],
+                             check=True, capture_output=True, text=True).stdout.strip().split("=", 1)[1]
+        script = (KernelPostinst.STUBS + 'default() { :; }\ndie() { echo "die: $*"; exit 1; }\n'
+                  + f'source "{newest_ebuild(KEY)}"\nCA_FPR="{fpr}"\ncd "{work}"\nsrc_prepare\necho prepared\n')
+        return subprocess.run(["bash", "-c", script], env={"PATH": "/usr/bin:/bin"}, capture_output=True, text=True)
+
+    def test_matching_der_passes(self):
+        r = self.prepare()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("prepared", r.stdout)
+
+    def test_der_of_another_certificate_fails(self):
+        """A package with the genuine .crt but another .der would have sbctl
+        enroll that other certificate into db."""
+        r = self.prepare(der_from_other=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("die: cachyos-eac-ca.der is not the pinned CA certificate", r.stdout)
+
+class KernelPretend(unittest.TestCase):
+    """The kernel ebuild with NVIDIA_MODULES=0 (the bump added it before
+    CachyOS published its NVIDIA modules) or 1: its PDEPEND, and pkg_pretend."""
+
+    def run_ebuild(self, modules, use):
+        src = newest_ebuild(KERNEL)
+        text, n = re.subn(r"^NVIDIA_MODULES=\d$", f"NVIDIA_MODULES={modules}", src.read_text(), flags=re.M)
+        self.assertEqual(n, 1)
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp)
+        (tmp / src.name).write_text(text)
+        pv = src.stem[len("cachyos-eac-kernel-bin-"):]
+        script = (KernelPostinst.STUBS + 'eerror() { echo "eerror: $*"; }\ndie() { echo "die: $*"; exit 1; }\n'
+                  + f'source "{tmp / src.name}" 2>/dev/null\necho "PDEPEND=${{PDEPEND-}}"\npkg_pretend\necho pretended\n')
+        return subprocess.run(["bash", "-c", script], env={"PATH": "/usr/bin:/bin", "PV": pv, "USE_FLAGS": use},
+                              capture_output=True, text=True)
+
+    def test_without_modules_use_nvidia_dies_and_explains(self):
+        r = self.run_ebuild(0, "nvidia")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("hasn't published NVIDIA modules for kernel", r.stdout)
+        self.assertIn("USE=-nvidia", r.stdout)
+        self.assertNotIn("pretended", r.stdout)
+
+    def test_without_modules_no_nvidia_pdepend_and_use_minus_nvidia_passes(self):
+        r = self.run_ebuild(0, "")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("PDEPEND=\n", r.stdout)
+        self.assertIn("pretended", r.stdout)
+
+    def test_with_modules_use_nvidia_passes_and_needs_the_nvidia_ebuild(self):
+        r = self.run_ebuild(1, "nvidia")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("pretended", r.stdout)
+        self.assertRegex(r.stdout, r"PDEPEND=nvidia\? \( ~x11-drivers/cachyos-eac-nvidia-bin-")
+
+    def test_committed_kernel_has_its_nvidia_modules(self):
+        self.assertEqual(bump.ebuild_nvidia_modules(newest_ebuild(KERNEL)), "1")
+        self.assertRegex(newest_ebuild(KERNEL).read_text(), r"(?m)^NVIDIA_MODULES=1$")
+
+
 class KernelPrerm(unittest.TestCase):
     """The kernel ebuild's pkg_prerm: its advice when the EAC entry boots the
     kernel being removed."""
@@ -988,37 +1068,106 @@ class HealthChecks(OverlayCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith(f"{NVIDIA}: "), problems)
         self.assertIn("-580xx-", problems[0])
-        # The kernel waits for its NVIDIA modules (its PDEPEND needs them), and
-        # the problem is reported once, by the NVIDIA package
-        self.assertNotIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+        # The kernel is added without its NVIDIA modules, and the problem is
+        # reported once, by the NVIDIA package
+        self.assertEqual(self.kernel_modules(new_pv), "0")
 
-    def test_kernel_waits_for_lagging_nvidia_modules(self):
-        """A kernel release only counts once its NVIDIA modules are on the
-        mirror too: added alone, the kernel's PDEPEND on the NVIDIA ebuild of
-        its version fails pkgcheck, and the bump opens no pull request."""
-        new_pv, new_ver = self.next_kernel()
+    def kernel_modules(self, pv):
+        """The NVIDIA_MODULES value of the kernel ebuild pv in the temporary overlay."""
+        return bump.ebuild_nvidia_modules(self.tmp / KERNEL / f"cachyos-eac-kernel-bin-{pv}.ebuild")
+
+    def without_580xx(self, new_pv):
+        """The mirror files with new_pv's 580xx NVIDIA modules not there yet."""
         present = {u for u in self.all_urls(new_pv) if "-580xx-" not in u}
-        present |= self.all_urls(self.current(KERNEL))
-        before = {cp: self.ebuilds(cp) for cp in (KERNEL, NVIDIA)}
-        problems = self.run_main(Mirror(self.built(self.packages(new_ver), 1), present=present))
+        return present | self.all_urls(self.current(KERNEL))
+
+    def test_kernel_without_nvidia_modules_is_added_with_nvidia_modules_0(self):
+        """CachyOS publishes a kernel before its NVIDIA modules: the kernel is
+        added at once with NVIDIA_MODULES=0, which drops its NVIDIA PDEPEND, so
+        pkgcheck passes without the NVIDIA ebuild of its version."""
+        new_pv, new_ver = self.next_kernel()
+        before = self.ebuilds(NVIDIA)
+        problems = self.run_main(Mirror(self.built(self.packages(new_ver), 1), present=self.without_580xx(new_pv)))
         self.assertEqual(problems, [])
-        self.assertEqual({cp: self.ebuilds(cp) for cp in (KERNEL, NVIDIA)}, before)
-        self.assertIn(f"{new_pv} waits for its NVIDIA modules on the mirror", bump.NOTES.get(KERNEL, []))
-        # Once they arrive, both are added in the same run
-        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv) | present))
-        for cp in (KERNEL, NVIDIA):
-            pn = cp.split("/")[1]
-            self.assertIn(f"{pn}-{new_pv}.ebuild", self.ebuilds(cp), cp)
+        self.assertIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+        self.assertEqual(self.kernel_modules(new_pv), "0")
+        self.assertEqual(self.ebuilds(NVIDIA), before)
+        self.assertTrue(any("added without NVIDIA modules" in n for n in bump.NOTES.get(KERNEL, [])))
 
-    def test_kernel_waiting_for_nvidia_is_one_problem_once_stuck(self):
+    def test_complete_release_is_added_with_nvidia_modules_1(self):
         new_pv, new_ver = self.next_kernel()
-        present = {u for u in self.all_urls(new_pv) if "-580xx-" not in u}
-        present |= self.all_urls(self.current(KERNEL))
+        bump.set_nvidia_modules(newest_ebuild(KERNEL, self.tmp), "0")
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv)))
+        self.assertEqual(self.kernel_modules(new_pv), "1")
+
+    def test_nvidia_modules_arriving_add_the_nvidia_ebuild_and_set_1(self):
+        new_pv, new_ver = self.next_kernel()
+        present = self.without_580xx(new_pv)
+        self.run_main(Mirror(self.built(self.packages(new_ver), 1), present=present))
+        self.assertEqual(self.kernel_modules(new_pv), "0")
+        problems = self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv) | present))
+        self.assertEqual(problems, [])
+        self.assertIn(f"cachyos-eac-nvidia-bin-{new_pv}.ebuild", self.ebuilds(NVIDIA))
+        self.assertEqual(self.kernel_modules(new_pv), "1")
+        self.assertIn(f"{new_pv}'s NVIDIA modules arrived: `USE=nvidia` installs them", bump.NOTES.get(KERNEL, []))
+
+    def test_nvidia_modules_arriving_dry_run_changes_nothing(self):
+        new_pv, new_ver = self.next_kernel()
+        present = self.without_580xx(new_pv)
+        self.run_main(Mirror(self.built(self.packages(new_ver), 1), present=present))
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv) | present), "--dry-run")
+        self.assertEqual(self.kernel_modules(new_pv), "0")
+
+    def test_kernel_without_nvidia_is_one_problem_once_stuck(self):
+        new_pv, new_ver = self.next_kernel()
         problems = self.run_main(Mirror(self.built(self.packages(new_ver), bump.STUCK_DAYS + 2),
-                                        present=present))
+                                        present=self.without_580xx(new_pv)))
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith(f"{NVIDIA}: "), problems)
-        self.assertNotIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+        self.assertEqual(self.kernel_modules(new_pv), "0")
+
+    def test_nvidia_package_never_moving_is_a_problem_once_stuck(self):
+        """CachyOS builds no NVIDIA modules for the new kernel at all: the
+        NVIDIA package stays at the old version, so only the kernel can tell."""
+        new_pv, new_ver = self.next_kernel()
+        old_ver = self.upstream_of(KERNEL, self.current(KERNEL))
+        present = {u for u in self.all_urls(new_pv) if "-nvidia-" not in u} | self.all_urls(self.current(KERNEL))
+        problems = self.run_main(Mirror(self.built(self.packages(new_ver, nvidia_ver=old_ver), bump.STUCK_DAYS + 2),
+                                        present=present))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{KERNEL}: {new_pv} was built"), problems)
+        self.assertIn("hasn't published its NVIDIA modules", problems[0])
+        self.assertEqual(self.kernel_modules(new_pv), "0")
+
+    def test_nvidia_package_not_moved_yet_is_waited_for(self):
+        new_pv, new_ver = self.next_kernel()
+        old_ver = self.upstream_of(KERNEL, self.current(KERNEL))
+        present = {u for u in self.all_urls(new_pv) if "-nvidia-" not in u} | self.all_urls(self.current(KERNEL))
+        problems = self.run_main(Mirror(self.built(self.packages(new_ver, nvidia_ver=old_ver), bump.STUCK_DAYS - 2),
+                                        present=present))
+        self.assertEqual(problems, [])
+        self.assertEqual(self.kernel_modules(new_pv), "0")
+
+    def test_nvidia_utils_version_that_is_not_a_version_is_a_problem(self):
+        """A string from cachyos.db goes into the ebuild only if it is a version."""
+        new_pv, new_ver = self.next_kernel()
+        old = self.nv_var_root(self.current(NVIDIA), "NV_OPEN_VER")
+        problems = self.run_main(Mirror(self.packages(new_ver, open_utils='621.1"; rm -rf / #'),
+                                        present=self.all_urls(new_pv)))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{NVIDIA}: no nvidia-utils="), problems)
+        self.assertEqual(self.nv_var(new_pv, "NV_OPEN_VER"), old)
+
+    def test_upstream_version_that_is_not_a_version_is_a_problem(self):
+        new_pv, new_ver = self.next_kernel()
+        bad = new_ver.replace("-", "/../x-")
+        before = self.ebuilds(KERNEL)
+        packages = self.packages(self.upstream_of(KERNEL, self.current(KERNEL)))
+        packages["linux-cachyos-eac"] = (bad, [])
+        problems = self.run_main(Mirror(packages, present=self.all_urls(self.current(KERNEL))))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{KERNEL}: CachyOS version {bad!r}"), problems)
+        self.assertEqual(self.ebuilds(KERNEL), before)
 
     def test_v3_file_gone_without_nvidia_generic_files_switches_neither(self):
         """The kernel never switches without its NVIDIA modules: both, or neither."""
@@ -1224,6 +1373,8 @@ class ProblemDocs(unittest.TestCase):
         "no row for {cp} in the package table": ("Package table", "has no row for one of the packages"),
         "the nvidia-drivers versions table or its kernel line": ("NVIDIA versions table",
                                                                  "no `nvidia-drivers` versions table"),
+        "is not a version this script": ("Unexpected version", "isn't a version (digits, dots"),
+        "published its NVIDIA modules yet": ("NVIDIA modules missing", "NVIDIA modules stayed unpublished"),
     }
 
     @staticmethod
