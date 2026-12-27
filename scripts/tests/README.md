@@ -425,6 +425,8 @@ The CachyOS EAC workflows run pkgcheck twice. The first run covers their package
 
 **The NVIDIA package.** The second run covers it with `NonsolvableDepsInDev`, `NonsolvableDepsInStable` and `NonexistentDeps` turned off. It requires the exact `nvidia-drivers` versions CachyOS builds against. Gentoo may not have them yet, or only as `~amd64`, and the musl and x32 profiles have no `nvidia-drivers` at all. Those results are expected and documented in the package's README. Every other check still applies to it, and the kernel's `USE=nvidia` dependency on it is checked in full.
 
+**A kernel before its NVIDIA modules.** CachyOS EAC CI then removes `x11-drivers/cachyos-eac-nvidia-bin` from its checkout and runs pkgcheck on the kernel twice, with all checks: with `NVIDIA_MODULES=1` it must fail (its `nvidia?` PDEPEND names an ebuild that isn't there), and with `NVIDIA_MODULES=0` it must pass, so a kernel the bump adds before CachyOS publishes its NVIDIA modules still gets its pull request.
+
 **`xfce4-settings` and `openrgb-plugin-effects`.** Their workflows run pkgcheck on them with `MasterPackageClobbered` turned off. That check reports an overlay package with the same name as a Gentoo package, which is what these packages are for: patched copies of Gentoo's ebuilds that take precedence over Gentoo's. Every other check applies.
 
 ## Adding tests
