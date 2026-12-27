@@ -35,7 +35,7 @@ x11-drivers/cachyos-eac-nvidia-bin::irregularthanis ~amd64
 EOF
 ```
 
-The overlay also carries patched builds of three Gentoo packages: [gentoo-sources](sys-kernel/gentoo-sources/README.md), [xfce4-settings](xfce-base/xfce4-settings/README.md) and [openrgb-plugin-effects](app-misc/openrgb-plugin-effects/README.md). Their versions are higher than Gentoo's, so accepting one replaces Gentoo's build on the next `emerge -uDN @world`. Each has its own accept line in its README, so nobody gets a patched build without asking for it. Don't accept `*/*::irregularthanis`: that accepts all three as well.
+The overlay also carries patched builds of two Gentoo packages: [xfce4-settings](xfce-base/xfce4-settings/README.md) and [openrgb-plugin-effects](app-misc/openrgb-plugin-effects/README.md). Their versions are higher than Gentoo's, so accepting one replaces Gentoo's build on the next `emerge -uDN @world`. Each has its own accept line in its README, so nobody gets a patched build without asking for it. Don't accept `*/*::irregularthanis`: that accepts both as well.
 
 ## Updating only this overlay's packages
 
@@ -64,7 +64,6 @@ emerge --depclean           # removes the previous EAC kernel
 | [`app-admin/cachyos-eac-tools`](app-admin/cachyos-eac-tools/README.md) | 0.13 | `cachyos-eac`: sets up and checks the EAC boot entry |
 | [`xfce-base/xfce4-settings`](xfce-base/xfce4-settings/README.md) | 4.20.5-r100 | Gentoo's Xfce settings with a "Mirror of" option: mirror some displays, extend the others |
 | [`app-misc/openrgb-plugin-effects`](app-misc/openrgb-plugin-effects/README.md) | 1.1-r100 | Gentoo's OpenRGB Effects plugin with the Sequence effect's one-frame flash fixed |
-| [`sys-kernel/gentoo-sources`](sys-kernel/gentoo-sources/README.md) | 7.3.9-r100 | Gentoo's kernel sources with the amdgpu fix for cursor stutter on two or more displays (in Linux from 7.3.10 and 7.4-rc7, so Gentoo's newer kernels have it) |
 
 ## Guides
 
@@ -79,7 +78,6 @@ Each package follows its source through a daily bump workflow. When the source c
 | The CachyOS EAC packages | CachyOS's package mirror | [bump](.github/workflows/cachyos-eac-bump.yml), [CI](.github/workflows/cachyos-eac-ci.yml) | [Maintenance](sys-kernel/cachyos-eac-kernel-bin/README.md#maintenance) |
 | `xfce4-settings` | Gentoo's newest amd64-stable ebuild, plus the patch | [bump](.github/workflows/xfce4-settings-bump.yml), [CI](.github/workflows/xfce4-settings-ci.yml) | [Following Gentoo](xfce-base/xfce4-settings/README.md#following-gentoo), [Tests](xfce-base/xfce4-settings/README.md#tests) |
 | `openrgb-plugin-effects` | Gentoo's newest amd64-stable ebuild and its patches, plus the patch | [bump](.github/workflows/openrgb-plugin-effects-bump.yml), [CI](.github/workflows/openrgb-plugin-effects-ci.yml) | [Following Gentoo](app-misc/openrgb-plugin-effects/README.md#following-gentoo), [Tests](app-misc/openrgb-plugin-effects/README.md#tests) |
-| `gentoo-sources` | Each kernel series in Gentoo (amd64 or `~amd64`), plus the patch | [bump](.github/workflows/gentoo-sources-bump.yml), [CI](.github/workflows/gentoo-sources-ci.yml) | [Following Gentoo](sys-kernel/gentoo-sources/README.md#following-gentoo), [Tests](sys-kernel/gentoo-sources/README.md#tests) |
 
 What each test covers and how to run them: [scripts/tests/README.md](scripts/tests/README.md). To add a patched Gentoo package: [AGENTS.md](AGENTS.md#adding-a-patched-gentoo-package).
 
