@@ -6,6 +6,7 @@ pipefail, so `script | tee log || rc=$?` records tee's status and never the
 script's. The bump workflows rely on their script's exit status 3 to open a
 draft pull request and fail the run; without pipefail neither happens.
 """
+import ast
 import os
 import re
 import subprocess
@@ -450,6 +451,17 @@ class TestWorkflows(unittest.TestCase):
                 with self.subTest(doc=str(doc.relative_to(ROOT)), link=target):
                     self.assertTrue((doc.parent / path).exists(), f"{target} is missing")
 
+
+    def test_every_test_is_named_in_the_readme(self):
+        """Every test class and test in scripts/tests/test_*.py is named in
+        the tests README, so the README covers every test."""
+        readme = (ROOT / "scripts" / "tests" / "README.md").read_text()
+        for test_file in sorted((ROOT / "scripts" / "tests").glob("test_*.py")):
+            for cls in ast.parse(test_file.read_text()).body:
+                tests = [f.name for f in getattr(cls, "body", []) if getattr(f, "name", "").startswith("test_")]
+                for name in [cls.name] + tests if tests else []:
+                    with self.subTest(file=test_file.name, name=name):
+                        self.assertTrue(f"`{name}`" in readme, f"{name} is not named in the README")
 
 if __name__ == "__main__":
     unittest.main()
