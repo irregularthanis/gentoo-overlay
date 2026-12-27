@@ -28,6 +28,10 @@ src_prepare() {
 	local fpr
 	fpr=$(openssl x509 -in usr/share/cachyos-eac/cachyos-eac-ca.crt -noout -fingerprint -sha256) || die
 	[[ ${fpr#*=} == "${CA_FPR}" ]] || die "CA fingerprint mismatch: ${fpr}"
+	# The .der is what sbctl enrolls: it must be the pinned certificate too
+	openssl x509 -in usr/share/cachyos-eac/cachyos-eac-ca.crt -outform DER |
+		cmp -s - usr/share/cachyos-eac/cachyos-eac-ca.der ||
+		die "cachyos-eac-ca.der is not the pinned CA certificate"
 }
 
 src_install() {

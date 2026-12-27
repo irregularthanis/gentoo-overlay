@@ -38,11 +38,26 @@ RDEPEND="
 	sys-apps/kmod[zstd]
 	>=app-admin/cachyos-eac-tools-0.9
 "
+# 0 while CachyOS hasn't published the NVIDIA modules of this kernel (the
+# overlay has no NVIDIA ebuild of this version yet); scripts/bump.py adds the
+# kernel with 0 and sets 1 once they arrive.
+NVIDIA_MODULES=1
 # With USE=nvidia, a kernel version is only installable together with its
 # NVIDIA modules. If they are missing (no ebuild yet, or Gentoo lacks the
 # nvidia-drivers version they need), emerge stops instead of moving the EAC
 # entry to a kernel the NVIDIA GPU can't use.
-PDEPEND="nvidia? ( ~x11-drivers/cachyos-eac-nvidia-bin-${PV}[x86-64-v3=] )"
+if [[ ${NVIDIA_MODULES} == 1 ]]; then
+	PDEPEND="nvidia? ( ~x11-drivers/cachyos-eac-nvidia-bin-${PV}[x86-64-v3=] )"
+fi
+
+pkg_pretend() {
+	if use nvidia && [[ ${NVIDIA_MODULES} != 1 ]]; then
+		eerror "CachyOS hasn't published NVIDIA modules for kernel ${MY_PV} yet."
+		eerror "Install this kernel with USE=-nvidia (only if you don't need the NVIDIA"
+		eerror "driver), or wait for the overlay update that adds its modules."
+		die "no NVIDIA modules for kernel ${MY_PV} yet"
+	fi
+}
 
 src_install() {
 	local mod="usr/lib/modules/${KV}"

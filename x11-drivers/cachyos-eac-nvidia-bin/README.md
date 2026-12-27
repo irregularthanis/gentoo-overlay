@@ -83,7 +83,7 @@ If the modules don't load, `dmesg | grep -iE 'nvidia|module verification|key'` s
 
 Each EAC kernel release gets a matching ebuild of this package, with the same version and slot. When CachyOS moves the modules to a newer NVIDIA driver, the required `nvidia-drivers` version changes too. Portage then can't install the new version until Gentoo has that exact driver, which is better than installing a mismatched one. `scripts/bump.py` updates the required versions from CachyOS's repository.
 
-The kernel would still update on its own, and the EAC entry would move to a kernel without NVIDIA modules. Two things prevent that:
+The kernel would still update on its own, and the EAC entry would move to a kernel without NVIDIA modules. These prevent that:
 
 - **`USE=nvidia` on `sys-kernel/cachyos-eac-kernel-bin`** (set in [Install](#install)): each kernel version requires this package at the same version. When it can't be installed, `emerge` stops with an error naming what's missing, and nothing changes. To update the rest of the system meanwhile, mask the new kernel version until the driver arrives:
 
@@ -91,6 +91,7 @@ The kernel would still update on its own, and the EAC entry would move to a kern
   echo '>=sys-kernel/cachyos-eac-kernel-bin-<new version>' >> /etc/portage/package.mask/cachyos-eac
   ```
 
+- **A kernel without published modules:** when CachyOS publishes a kernel before its NVIDIA modules, the overlay adds the kernel with `NVIDIA_MODULES=0`. With `USE=nvidia` it stops before building and says CachyOS hasn't published its modules yet; mask it as above, or use `USE=-nvidia` for it if you don't need the NVIDIA driver. The bump that adds this package's ebuild of that version sets `NVIDIA_MODULES=1`.
 - **`cachyos-eac sync`** (tools 0.9 and newer) refuses to move the entry from a kernel with NVIDIA modules to one without. It keeps the current kernel and says which package to install. `cachyos-eac status` shows the same as a warning.
 - **An older version rebuilt** (a USE change with two versions installed): when the EAC entry already boots a newer installed kernel, it is kept, and the message says how to switch by hand.
 

@@ -43,6 +43,11 @@ def kernel_pv(v):           # 7.3.7-2 -> 7.3.7_p2
 
 SDBOOT_VERSION = re.compile(r"\d+(?:\.\d+)*_\d+-\d+")
 
+# Versions read from cachyos.db end up in ebuild file names and ebuild text:
+# anything else than digits, dots and underscores with a release is refused
+UPSTREAM_VERSION = re.compile(r"\d+(?:[._]\d+)*-\d+")
+UTILS_VERSION = re.compile(r"\d+(?:\.\d+)+")
+
 def sdboot_pv(v):           # 262.2_1-1 -> 262.2.1_p1
     pkgver, rel = v.rsplit("-", 1)
     return f"{pkgver.replace('_', '.')}_p{rel}"
@@ -141,6 +146,47 @@ def set_v3_repo(ebuild, v3_repo):
         raise SystemExit(f"bump.py: {ebuild.name} needs exactly one V3_REPO line, has {n}")
     ebuild.write_text(text)
 
+KERNEL_CP = "sys-kernel/cachyos-eac-kernel-bin"
+
+def ebuild_nvidia_modules(ebuild):
+    m = re.search(r'^NVIDIA_MODULES=(\d)$', ebuild.read_text(), flags=re.M)
+    return m.group(1) if m else "1"
+
+def set_nvidia_modules(ebuild, value):
+    text, n = re.subn(r'^NVIDIA_MODULES=\d$', f'NVIDIA_MODULES={value}', ebuild.read_text(), flags=re.M)
+    if n != 1:
+        raise SystemExit(f"bump.py: {ebuild.name} needs exactly one NVIDIA_MODULES line, has {n}")
+    ebuild.write_text(text)
+
+# Set NVIDIA_MODULES=1 in each kernel ebuild added without its NVIDIA modules
+# (see bump_one) whose NVIDIA ebuild is there now. If the newest one still
+# has none STUCK_DAYS after CachyOS built the kernel, and the NVIDIA package
+# isn't at that kernel version (when it is, its own release is reported as
+# stuck), that is a problem: CachyOS may never build them for this kernel.
+def nvidia_modules_arrived(dry):
+    kpn, npn = KERNEL_CP.split("/")[1], NVIDIA_CP.split("/")[1]
+    versions = ebuild_versions(KERNEL_CP)
+    for pv in versions:
+        eb = ROOT / KERNEL_CP / f"{kpn}-{pv}.ebuild"
+        if ebuild_nvidia_modules(eb) == "1":
+            continue
+        if (ROOT / NVIDIA_CP / f"{npn}-{pv}.ebuild").exists():
+            print(f"{KERNEL_CP}: {pv}'s NVIDIA modules arrived, NVIDIA_MODULES=1")
+            note(KERNEL_CP, f"{pv}'s NVIDIA modules arrived: `USE=nvidia` installs them")
+            if not dry:
+                set_nvidia_modules(eb, "1")
+            continue
+        name, repo, mapper = PACKAGES[KERNEL_CP]
+        upstream = VERSIONS.get(repo, {}).get(name)
+        built = BUILDDATES.get(repo, {}).get(name)
+        if pv != versions[-1] or not upstream or not UPSTREAM_VERSION.fullmatch(upstream) \
+                or mapper(upstream) != pv or built is None:
+            continue
+        days = (time.time() - built) / 86400
+        if days > STUCK_DAYS and VERSIONS[repo].get(PACKAGES[NVIDIA_CP][0]) != upstream:
+            problem(f"{KERNEL_CP}: {pv} was built {days:.0f} days ago and CachyOS hasn't "
+                    f"published its NVIDIA modules yet; USE=nvidia can't install it")
+
 def prune(cp, keep, dry):
     pn = cp.split("/")[1]
     for eb in sorted((ROOT / cp).glob(f"{pn}-*.ebuild")):
@@ -209,8 +255,8 @@ def update_nvidia_versions(ebuild, repo, kernel_ver, dry, new=False):
             report(f"{NVIDIA_CP}: {pkg} is at {VERSIONS[repo].get(pkg)}, not {kernel_ver}; "
                    f"check {var} in {ebuild.name} before releasing")
         ver = next((d.split("=", 1)[1] for d in deps if d.startswith(utils + "=")), None)
-        if not ver:
-            report(f"{NVIDIA_CP}: no {utils}= in {pkg}'s DEPENDS; {var} in {ebuild.name} "
+        if not ver or not UTILS_VERSION.fullmatch(ver):
+            report(f"{NVIDIA_CP}: no {utils}=<version> in {pkg}'s DEPENDS; {var} in {ebuild.name} "
                    f"keeps its previous value, set it by hand")
             continue
         new = re.sub(rf'^{var}="[^"]*"', f'{var}="{ver}"', text, flags=re.M)
@@ -288,17 +334,18 @@ def bump_one(cp, name, repo, upstream, pv, dry):
                 problem(f"{cp}: {pv} was built {days:.0f} days ago and is still not complete "
                         f"on the mirror; these files may never come: {' '.join(missing)}")
         return existing[-1]
-    # The kernel waits for its NVIDIA modules too: its ebuild's PDEPEND pulls
-    # in the NVIDIA ebuild of the same version with USE=nvidia, so a kernel
-    # added alone would fail pkgcheck (and the bump would open no pull
-    # request) until they arrive. A stuck NVIDIA release is reported by the
-    # NVIDIA package itself, so it isn't reported twice.
-    if cp == "sys-kernel/cachyos-eac-kernel-bin":
+    # A kernel whose NVIDIA modules aren't on the mirror yet is added with
+    # NVIDIA_MODULES=0: it installs with USE=-nvidia, and with USE=nvidia its
+    # pkg_pretend explains why it can't. nvidia_modules_arrived sets it to 1
+    # once the NVIDIA ebuild of its version is there.
+    nvidia_modules = "1"
+    if cp == KERNEL_CP:
         waiting = [u for u in upstream_urls(NVIDIA_CP, pv, v3_repo) if not mirror_has(u)]
         if waiting:
-            print(f"{cp}: {pv} waits for its NVIDIA modules on the mirror: {' '.join(waiting)}")
-            note(cp, f"{pv} waits for its NVIDIA modules on the mirror")
-            return existing[-1]
+            print(f"{cp}: {pv}'s NVIDIA modules are not on the mirror yet: {' '.join(waiting)}")
+            note(cp, f"{pv} added without NVIDIA modules (not on the mirror yet): "
+                     f"`USE=nvidia` waits for them")
+            nvidia_modules = "0"
     src = ROOT / cp / f"{pn}-{existing[-1]}.ebuild"
     print(f"{cp}: new version {upstream} -> {pv} (from {src.name})")
     if v3_repo != V3_REPO:
@@ -311,6 +358,8 @@ def bump_one(cp, name, repo, upstream, pv, dry):
         # The ebuild copied from may have used the generic fallback
         if cp.startswith(("sys-kernel/", "x11-drivers/")):
             set_v3_repo(target, v3_repo)
+        if cp == KERNEL_CP:
+            set_nvidia_modules(target, nvidia_modules)
     if cp.startswith("x11-drivers/"):
         update_nvidia_versions(target if not dry else src, repo, upstream, dry, new=True)
     return pv
@@ -469,6 +518,10 @@ def main():
         if not upstream:
             problem(f"{cp}: {name} not found in {repo}; CachyOS may have renamed or dropped it")
             continue
+        if not UPSTREAM_VERSION.fullmatch(upstream):
+            problem(f"{cp}: CachyOS version {upstream!r} of {name} is not a version this script "
+                    f"can map (digits, dots and underscores, then -<release>); skipped")
+            continue
         pv = mapper(upstream)
         newest = bump_one(cp, name, repo, upstream, pv, dry)
         # Pruning comes after the bump, and never removes the version just
@@ -479,6 +532,7 @@ def main():
         # A dry run checks the files the fallback would switch to
         switched = v3_gone_fallback(cp, newest, dry)
         check_installable(cp, newest, GENERIC_REPO if switched else None)
+    nvidia_modules_arrived(dry)
     if not dry:
         update_docs()
     if summary:

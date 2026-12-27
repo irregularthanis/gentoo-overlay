@@ -8,7 +8,6 @@ draft pull request and fail the run; without pipefail neither happens.
 """
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -436,6 +435,20 @@ class TestWorkflows(unittest.TestCase):
                         self.assertTrue(list(ROOT.glob(pattern)), f"{ref} matches nothing")
                     else:
                         self.assertTrue((ROOT / pattern).exists(), f"{ref} is missing")
+
+    def test_relative_doc_links_resolve(self):
+        """Every relative link in a Markdown file names a file or directory
+        that exists, so moving or retiring something can't leave a dead link.
+        Anchors aren't checked; web and mail links are skipped."""
+        docs = [p for p in ROOT.rglob("*.md") if ".git" not in p.relative_to(ROOT).parts]
+        self.assertTrue(docs)
+        for doc in docs:
+            for target in re.findall(r"\]\(([^)\s]+)\)", doc.read_text()):
+                path = target.split("#", 1)[0]
+                if not path or re.match(r"(https?|mailto):", path):
+                    continue
+                with self.subTest(doc=str(doc.relative_to(ROOT)), link=target):
+                    self.assertTrue((doc.parent / path).exists(), f"{target} is missing")
 
 
 if __name__ == "__main__":
