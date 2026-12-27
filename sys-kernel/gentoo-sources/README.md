@@ -54,7 +54,13 @@ Once a gentoo-sources version with the fix reaches Gentoo, the overlay stops add
 
 Only for a kernel version older than the first in "Gentoo versions with the fix" above; from that version on, Gentoo's own gentoo-sources has the fix and is the one to install. If you masked `sys-kernel/gentoo-sources::gentoo` (see [Following Gentoo](#following-gentoo)), remove that mask.
 
-With the overlay enabled and `~amd64` accepted from it (see [Enabling the overlay](../../README.md#enabling-the-overlay)):
+With the overlay enabled (see [Enabling the overlay](../../README.md#enabling-the-overlay)), accept this package from it. It isn't in that section's list, so only those who want the patched build get it:
+
+```sh
+echo 'sys-kernel/gentoo-sources::irregularthanis ~amd64' >> /etc/portage/package.accept_keywords/irregularthanis
+```
+
+Then:
 
 ```sh
 emerge -av sys-kernel/gentoo-sources

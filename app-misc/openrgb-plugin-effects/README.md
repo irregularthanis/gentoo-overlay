@@ -27,13 +27,25 @@ The patch splits the position in double precision, takes the color index from th
 
 ## Installing
 
-With the overlay enabled and `~amd64` accepted from it (see [Enabling the overlay](../../README.md#enabling-the-overlay)):
+With the overlay enabled (see [Enabling the overlay](../../README.md#enabling-the-overlay)), accept this package from it. It isn't in that section's list, so only those who want the patched build get it:
+
+```sh
+echo 'app-misc/openrgb-plugin-effects::irregularthanis ~amd64' >> /etc/portage/package.accept_keywords/irregularthanis
+```
+
+Then:
 
 ```sh
 emerge -1av app-misc/openrgb-plugin-effects
 ```
 
 The list shows the current version above with `::irregularthanis`. Then restart OpenRGB.
+
+If the list shows a newer version from `::gentoo` instead, your system accepts `~amd64` for every package (`ACCEPT_KEYWORDS="~amd64"`), and Gentoo has a testing release newer than the stable one the overlay follows, without the patch. Mask Gentoo's copy and run the `emerge` again:
+
+```sh
+echo 'app-misc/openrgb-plugin-effects::gentoo' >> /etc/portage/package.mask/openrgb-plugin-effects
+```
 
 If you applied the patch yourself through `/etc/portage/patches`, delete that copy first. Otherwise Portage applies the same changes twice and the build fails:
 

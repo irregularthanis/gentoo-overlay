@@ -468,6 +468,8 @@ Offline checks of the workflow files, run by the [Workflows CI](../../.github/wo
 | CachyOS bump steps | With no package to update, the package list is empty (not one space), so the Manifest, signature and cache steps are skipped; `ci-manifest.sh` refuses to run without a package (with none, `egencache` would regenerate every package's cache entries); the pull request is titled after the kernel's version, not systemd-boot's (`263_2-1` sorts above `7.3.10-1`) |
 | Gentoo bump titles | The xfce4-settings and openrgb-plugin-effects bumps title their pull request after the `new version X` note, not after a problem line that also says "new version" (a patch to port, a README without a Changes list) |
 | Scripts run as commands | Every `scripts/<name>.py` that a README or AGENTS.md tells you to run directly (not through `python3`) is executable in git |
+| Package groups | `GROUPS` lists every package in the overlay. Each group with a package left has its CI and bump workflows and its CI test script, and a retired one has none of them; the CI workflows are exactly those of the groups present plus Repository CI and Workflows CI, and the build-output scripts those of the groups present. So retiring a package as [AGENTS.md](../../AGENTS.md#retiring-a-package) says needs no edit here, and a file left behind fails |
+| Workflow paths | Every `scripts/` path a workflow names, in a step or a path filter, exists (output paths under `results/` excepted), so a retirement can't leave a step that fails on a removed file |
 
 ## pkgcheck exceptions
 

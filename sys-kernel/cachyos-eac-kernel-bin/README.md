@@ -15,6 +15,7 @@ This package installs CachyOS's signed `linux-cachyos-eac` kernel, unmodified, s
 - [Stage D: play](#stage-d-play)
 - [Daily use](#daily-use)
 - [Updates](#updates)
+- [Uninstalling](#uninstalling)
 - [Recovery](#recovery)
 - [Troubleshooting](#troubleshooting)
 - [Package details](#package-details)
@@ -96,7 +97,9 @@ echo 'app-admin/cachyos-eac-tools -systemd' >> /etc/portage/package.use/cachyos-
 emerge -av sys-kernel/cachyos-eac-kernel-bin
 ```
 
-Expected: the four `::irregularthanis` packages plus `sbctl`, `sbsigntools`, `tpm2-tools` and their dependencies. A warning that `CONFIG_TCG_TPM` is not set comes from `tpm2-tss` checking *your* kernel's sources. It's harmless; the EAC kernel has TPM support.
+**With an NVIDIA GPU,** run the [NVIDIA package's](../../x11-drivers/cachyos-eac-nvidia-bin/README.md#install) `package.use` and `package.mask` lines after the two `echo` lines above (the first replaces the file) and before the `emerge`, so it installs the NVIDIA modules with the kernel. Otherwise the test boot in A3 has no NVIDIA driver, and possibly no graphical session; a normal reboot goes back to your usual kernel.
+
+Expected: the four `::irregularthanis` packages plus `sbctl`, `sbsigntools`, `tpm2-tools` and their dependencies (five with `USE=nvidia`, plus `nvidia-drivers` at its required version). A warning that `CONFIG_TCG_TPM` is not set comes from `tpm2-tss` checking *your* kernel's sources. It's harmless; the EAC kernel has TPM support.
 
 **Validate:**
 
@@ -211,6 +214,8 @@ sbctl list-files
 
 Expected: `✓ Signed <file>` for each, and `Signed: ✓ Signed` for each in `list-files`.
 
+The kernel file names here and in B4 are those of `sys-kernel/installkernel` with `USE=systemd`, the default on systemd profiles. On OpenRC (`installkernel` with `USE=-systemd`), kernels are installed as `/boot/vmlinuz-<version>`: sign those instead.
+
 ### B4. Sign future kernels automatically
 
 sbctl's own kernel-install hook expects the Boot Loader Specification layout (`<entry>/linux`), not `/boot/kernel-<version>`. Disable it and add one for this layout:
@@ -229,6 +234,8 @@ sbctl sign -s "$img"
 EOF
 chmod +x /etc/kernel/install.d/95-sbctl-gentoo.install
 ```
+
+**On OpenRC** (`installkernel` with `USE=-systemd`), skip this step. `installkernel` doesn't go through `kernel-install` there: it installs `/boot/vmlinuz-<version>` and runs the hooks in `/etc/kernel/postinst.d` and `/usr/lib/kernel/postinst.d`, where sbctl's own `91-sbctl.install` already signs the installed kernel. The EAC kernel isn't installed through `installkernel`, so that hook never touches it. Check after the next kernel install with `sbctl list-files`.
 
 Gentoo distribution kernels (`sys-kernel/gentoo-kernel`) can sign themselves instead, with `USE=secureboot` and `SECUREBOOT_SIGN_KEY`/`SECUREBOOT_SIGN_CERT`; see the [Gentoo wiki](https://wiki.gentoo.org/wiki/Secure_Boot).
 
@@ -291,7 +298,7 @@ xxd -p /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f | tr -d
 
 ### C3. Check what Microsoft keys you need (dual boot, GPU)
 
-sbctl 0.16 enrolls Microsoft's 2011 certificates. Files signed only by Microsoft's newer 2023 certificates won't run under these keys. Check before turning Secure Boot on:
+sbctl 0.17 and newer (Gentoo's stable sbctl is 0.18) include Microsoft's 2023 certificates with the 2011 ones, and `--microsoft` enrolls both. **sbctl 0.16 enrolls only the 2011 certificates**, and files signed only by the 2023 ones won't run under those keys. With sbctl 0.16, check before turning Secure Boot on:
 
 ```sh
 mkdir -p /mnt/winesp && mount -o ro /dev/<windows-esp> /mnt/winesp
@@ -299,7 +306,7 @@ sbverify --list /mnt/winesp/EFI/Microsoft/Boot/bootmgfw.efi | grep issuer
 umount /mnt/winesp
 ```
 
-Expected: an issuer of `Microsoft Windows Production PCA 2011`. If it says `Windows UEFI CA 2023`, enroll that certificate as well (a newer sbctl may ship it).
+Expected: an issuer of `Microsoft Windows Production PCA 2011`. If it says `Windows UEFI CA 2023`, update sbctl to 0.17 or newer and enroll the keys again, or enroll that certificate by hand.
 
 The GPU's option ROM is harder to check, because its UEFI driver is stored compressed. The test machine's RX 9070 XT is signed via `Microsoft Corporation UEFI CA 2011`. If your CPU has no integrated graphics, the GPU option ROM is your only display before Linux starts. If it were rejected, you would need to clear the CMOS to get Secure Boot off again; see [Recovery](#recovery).
 
@@ -438,7 +445,7 @@ emerge --depclean                      # removes the previous EAC kernel
 What happens:
 
 1. Each release is its own slot, so the new kernel installs next to the old one.
-2. The new kernel's ebuild runs `cachyos-eac sync <new version>`. That copies the new kernel to the ESP, rebuilds the initramfs and points the EAC entry at it. The old kernel stays installed, so you can switch back with `cachyos-eac sync <old version>`.
+2. The new kernel's ebuild runs `cachyos-eac sync <new version>`. That copies the new kernel to the ESP, rebuilds the initramfs and points the EAC entry at it. The old kernel stays installed, so you can switch back with `cachyos-eac sync <old version>`. With an NVIDIA GPU, that only holds while both releases use the same `nvidia-drivers` version (see below).
 3. `emerge --depclean` removes the old slot. Before it does, the ebuild warns if the EAC entry still boots that version, or if the ESP isn't mounted so it can't check. Afterwards it deletes `/lib/modules/<old version>`, which Portage itself never deletes (see [Package details](#package-details)). If you're running the EAC kernel being removed, its files stay and it prints the `rm -r` command to run after booting another kernel.
 
 systemd-boot and the CA certificate have one slot each. They're simply replaced, and systemd-boot's ebuild updates its copy on the ESP (`cachyos-eac sync-loader`).
@@ -450,19 +457,51 @@ systemd-boot and the CA certificate have one slot each. They're simply replaced,
 - **`USE=nvidia` on the kernel** (recommended for NVIDIA users) makes each kernel version require its NVIDIA modules. When they aren't available, `emerge` stops with an error naming the missing package instead of installing the kernel. To update everything else in the meantime, mask the new kernel version, e.g. `echo '>=sys-kernel/cachyos-eac-kernel-bin-<new version>' >> /etc/portage/package.mask/cachyos-eac`, and remove the mask once the driver arrives.
 - **`cachyos-eac sync` refuses** to move the entry from a kernel with NVIDIA modules to one without, and keeps the current kernel. `cachyos-eac sync <version> --force` switches anyway.
 
+**When the new release moves to another `nvidia-drivers` version,** the old and new kernels can't stay installed together. Each `cachyos-eac-nvidia-bin` version requires its exact `nvidia-drivers`, and only one `nvidia-drivers` can be installed. `emerge -uDN @world` then stops on a conflict with the installed `cachyos-eac-nvidia-bin-<old version>`, or skips the new kernel. Remove the old versions first, then update:
+
+```sh
+emerge -a --depclean =x11-drivers/cachyos-eac-nvidia-bin-<old version> =sys-kernel/cachyos-eac-kernel-bin-<old version>
+emerge -uDN @world                     # the new kernel, its NVIDIA modules and nvidia-drivers
+cachyos-eac status
+```
+
+Between the two commands the EAC entry boots a removed kernel, so don't boot it until the update has finished. Your normal boot is unaffected. Do this from your normal kernel: when you're running the EAC kernel being removed, its files are kept until you delete them by hand. After the update, switching back to the old release isn't possible, as its NVIDIA modules would need the old driver.
+
 ### Cleaning old kernels with eclean-kernel
 
 `app-admin/eclean-kernel` needs care once the EAC entry exists:
 
-- **Pass `-L std`.** The EAC entry creates `<ESP>/loader/entries/`. If the ESP is `/boot`, eclean-kernel's automatic layout detection then picks the Boot Loader Specification layout, finds none of your `/boot/kernel-<version>` images, and aborts with `No vmlinuz found`. `-L std` makes it read `/boot` the classic way. To make that permanent, add `alias eclean-kernel='eclean-kernel -L std -A'` to root's shell config. Keep the `-A`: without it, a bare `eclean-kernel` deletes the EAC kernel (next point) without asking.
+- **Pass `-L std` if your normal kernels are `/boot/kernel-<version>`** (GRUB, as in this guide). The EAC entry creates `<ESP>/loader/entries/`. eclean-kernel looks for a `loader` directory in `/boot/EFI`, `/boot/efi`, `/boot` and `/efi`, so wherever the ESP is mounted, its automatic layout detection then picks the Boot Loader Specification layout, finds none of your `/boot/kernel-<version>` images, and aborts with `No vmlinuz found`. `-L std` makes it read `/boot` the classic way. To make that permanent, put the options in `/etc/xdg/eclean-kernel.rc`, which eclean-kernel reads before its command line: `echo '-L std -A' > /etc/xdg/eclean-kernel.rc`. Keep the `-A`: without it, a bare `eclean-kernel` deletes the EAC kernel (next point) without asking.
+- **If your normal kernels use the Boot Loader Specification layout or UKIs** (systemd-boot, or `installkernel` with `USE=uki`), don't pass `-L std`: the automatic detection is right for them. It then also reads the EAC entry's directory, `<ESP>/<machine-id>/linux-cachyos-eac/`, as a kernel named `linux-cachyos-eac`. Its files are `vmlinuz` and `initramfs`, not `linux` and `initrd`, so that "kernel" has no image and is stray as well: a run that doesn't ask deletes the EAC entry's kernel and initramfs from the ESP. The EAC kernel is then listed twice, and the same rule applies to both.
 - **Keep it away from the EAC kernel.** eclean-kernel doesn't know that `/lib/modules/<version>-cachyos-eac` belongs to a package. Its image is in the modules directory, not `/boot`, so it shows up as a stray kernel without a `vmlinuz`. Stray kernels are removed by **every** run that doesn't ask, with or without `-n`: a bare `eclean-kernel -L std` deletes the EAC modules, and the EAC kernel then can't load its modules: `/boot` (vfat) doesn't mount and the EAC boot fails. Only run it with `-p` (preview) or `-A` (ask), and answer no for the EAC kernel.
 
 ```sh
 eclean-kernel -L std -n 2 -p      # preview; the EAC kernel is always listed
-eclean-kernel -L std -n 2 -A      # ask per kernel; answer no for *-cachyos-eac
+eclean-kernel -L std -n 2 -A      # ask per kernel; answer no for *-cachyos-eac (and linux-cachyos-eac)
 ```
 
-Remove old EAC kernel versions with Portage instead, naming the exact version: `emerge -a --depclean =sys-kernel/cachyos-eac-kernel-bin-<old version>`. Without a version, `--depclean sys-kernel/cachyos-eac-kernel-bin` selects every installed version, the current one included, because a package named on the command line isn't protected by the world file. If eclean-kernel deleted the EAC modules, reinstall the version the entry boots, `emerge -1 =sys-kernel/cachyos-eac-kernel-bin-<version>`, before rebooting; `cachyos-eac status` then shows the entry's kernel as installed again.
+Without `-L std` (Boot Loader Specification or UKI kernels), the same commands without it.
+
+Remove old EAC kernel versions with Portage instead, naming the exact version: `emerge -a --depclean =sys-kernel/cachyos-eac-kernel-bin-<old version>`. Without a version, `--depclean sys-kernel/cachyos-eac-kernel-bin` selects every installed version, the current one included, because a package named on the command line isn't protected by the world file. If eclean-kernel deleted the EAC modules, reinstall the version the entry boots, `emerge -1 =sys-kernel/cachyos-eac-kernel-bin-<version>`, before rebooting; `cachyos-eac status` then shows the entry's kernel as installed again. The NVIDIA modules were in the same directory, so with [`cachyos-eac-nvidia-bin`](../../x11-drivers/cachyos-eac-nvidia-bin/README.md) installed, reinstall it as well: `emerge -1 =x11-drivers/cachyos-eac-nvidia-bin-<version>`. If it deleted the EAC entry's kernel and initramfs on the ESP, `cachyos-eac sync <version>` writes them again.
+
+## Uninstalling
+
+Remove the EAC entry **before** the packages: once `app-admin/cachyos-eac-tools` is gone, nothing can remove it, and the firmware entry would stay in the boot menu, pointing at a kernel whose modules are deleted. From your normal kernel, as root:
+
+```sh
+mount /dev/<esp> /boot          # if your ESP isn't mounted
+cachyos-eac remove              # "Removed the EAC files and firmware entry"
+emerge -a --depclean sys-kernel/cachyos-eac-kernel-bin x11-drivers/cachyos-eac-nvidia-bin \
+  sys-boot/systemd-boot-cachyos-signed-bin app-crypt/cachyos-eac-signing-key app-admin/cachyos-eac-tools
+```
+
+`cachyos-eac remove` deletes only what `setup` and `sync` created: the EAC kernel and initramfs on the ESP, the signed systemd-boot under `EFI/cachyos-eac/`, `loader/entries/cachyos-eac.conf` (and `loader/` itself if nothing else is in it), and the firmware boot entry. The packages' ebuilds then remove the kernel modules.
+
+What stays:
+
+- **The CachyOS EAC CA in the firmware's `db`**, and your own keys from stage C. Your normal boot keeps working with Secure Boot on. To take the CA out, clear the keys in the firmware (Setup Mode, as in C1) and enroll again without it: `sbctl enroll-keys --microsoft`.
+- **`/etc/cachyos-eac.conf`**, if you changed it: Portage keeps changed configuration files. Delete it by hand.
+- The lines for these packages in `/etc/portage/package.accept_keywords`, `package.use` and `package.mask`.
 
 ## Recovery
 
