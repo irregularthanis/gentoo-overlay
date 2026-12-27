@@ -98,6 +98,30 @@ jobs:
         with:
           args: -k=-NonsolvableDepsInDev,-NonsolvableDepsInStable,-NonexistentDeps x11-drivers/cachyos-eac-nvidia-bin
 
+      # A kernel CachyOS publishes before its NVIDIA modules is added with
+      # NVIDIA_MODULES=0 (bump.py). Without its NVIDIA ebuild, that kernel must
+      # pass pkgcheck, or the bump pull request never opens; with
+      # NVIDIA_MODULES=1 the same tree must fail, so the check means something.
+      - name: Kernel without its NVIDIA ebuild, NVIDIA_MODULES=1 (must fail)
+        run: |
+          rm -r x11-drivers/cachyos-eac-nvidia-bin
+          grep -qx 'NVIDIA_MODULES=1' sys-kernel/cachyos-eac-kernel-bin/*.ebuild
+      - name: pkgcheck (kernel, NVIDIA_MODULES=1, no NVIDIA ebuild)
+        id: nvidia_1
+        continue-on-error: true
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: sys-kernel/cachyos-eac-kernel-bin
+      - name: Kernel without its NVIDIA ebuild, NVIDIA_MODULES=0
+        run: |
+          [ "${{ steps.nvidia_1.outcome }}" = failure ] || { echo "::error::pkgcheck passed with NVIDIA_MODULES=1 and no NVIDIA ebuild"; exit 1; }
+          sed -i 's/^NVIDIA_MODULES=1$/NVIDIA_MODULES=0/' sys-kernel/cachyos-eac-kernel-bin/*.ebuild
+          grep -qx 'NVIDIA_MODULES=0' sys-kernel/cachyos-eac-kernel-bin/*.ebuild
+      - name: pkgcheck (kernel, NVIDIA_MODULES=0, no NVIDIA ebuild)
+        uses: pkgcore/pkgcheck-action@v1
+        with:
+          args: sys-kernel/cachyos-eac-kernel-bin
+
   install:
     name: Install and remove
     # About 10 minutes, so only for pull requests and manual runs
