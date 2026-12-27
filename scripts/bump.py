@@ -288,6 +288,17 @@ def bump_one(cp, name, repo, upstream, pv, dry):
                 problem(f"{cp}: {pv} was built {days:.0f} days ago and is still not complete "
                         f"on the mirror; these files may never come: {' '.join(missing)}")
         return existing[-1]
+    # The kernel waits for its NVIDIA modules too: its ebuild's PDEPEND pulls
+    # in the NVIDIA ebuild of the same version with USE=nvidia, so a kernel
+    # added alone would fail pkgcheck (and the bump would open no pull
+    # request) until they arrive. A stuck NVIDIA release is reported by the
+    # NVIDIA package itself, so it isn't reported twice.
+    if cp == "sys-kernel/cachyos-eac-kernel-bin":
+        waiting = [u for u in upstream_urls(NVIDIA_CP, pv, v3_repo) if not mirror_has(u)]
+        if waiting:
+            print(f"{cp}: {pv} waits for its NVIDIA modules on the mirror: {' '.join(waiting)}")
+            note(cp, f"{pv} waits for its NVIDIA modules on the mirror")
+            return existing[-1]
     src = ROOT / cp / f"{pn}-{existing[-1]}.ebuild"
     print(f"{cp}: new version {upstream} -> {pv} (from {src.name})")
     if v3_repo != V3_REPO:

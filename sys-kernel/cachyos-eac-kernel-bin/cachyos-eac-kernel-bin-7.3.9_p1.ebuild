@@ -77,6 +77,13 @@ cachyos_eac_other_kv() {
 	[[ ${#kvs[@]} -gt 0 ]] || return 1
 	printf '%s\n' "${kvs[@]}" | sort -V | tail -n1
 }
+# For pkg_prerm, when no other EAC kernel is left: removing the whole EAC
+# setup leaves the entry's files on the ESP and the firmware boot entry, and
+# "cachyos-eac remove" goes away with cachyos-eac-tools.
+cachyos_eac_remove_hint() {
+	ewarn "If you are removing the EAC setup altogether, run this first, before"
+	ewarn "unmerging app-admin/cachyos-eac-tools: cachyos-eac remove"
+}
 cachyos_eac_setup_hint() {
 	elog "Kernel ${KV} installed. To set up the EAC boot entry, follow:"
 	elog "  https://github.com/irregularthanis/gentoo-overlay/blob/main/sys-kernel/cachyos-eac-kernel-bin/README.md"
@@ -171,12 +178,14 @@ pkg_prerm() {
 					ewarn "${KV} is the running kernel, so its files stay until you remove"
 					ewarn "them, and a plain \"cachyos-eac sync\" would pick it again."
 				fi
+				[[ -n ${other} ]] || cachyos_eac_remove_hint
 			fi
 			;;
 		2)
 			ewarn "The ESP is not mounted, so it can't be checked whether the EAC boot entry"
 			ewarn "boots ${KV}, which is being removed. If it does, the EAC boot breaks."
 			ewarn "Mount the ESP and run: ${sync}"
+			[[ -n ${other} ]] || cachyos_eac_remove_hint
 			;;
 	esac
 }

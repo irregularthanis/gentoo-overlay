@@ -21,6 +21,8 @@ LOADER='\EFI\cachyos-eac\systemd-bootx64.efi'
 # USE=-systemd (OpenRC and other inits).
 REBOOT=(systemctl reboot)
 MODULES_DIR=/lib/modules
+# Where to look for the ESP when ESP= isn't set, in this order
+ESP_PATHS=(/efi /boot/efi /boot)
 # Prefix of the /sys and /proc paths status reads. Always empty here; the
 # tests point it at a fake tree.
 SYSROOT=""
@@ -71,15 +73,27 @@ usage() {
 	EOF
 }
 
+# esp_source <mount point>: the device of the vfat filesystem mounted there,
+# empty if there is none. Looks at every entry for the mount point, not only
+# the first (findmnt -f): an automount's autofs entry comes first, with the
+# vfat mount on top of it, and the same filesystem can be mounted twice.
+esp_source() {
+	# findmnt fails when nothing is mounted there; that isn't an error here
+	{ findmnt -rno FSTYPE,SOURCE --mountpoint "$1" 2>/dev/null || true; } | awk '$1 == "vfat" {print $2; exit}'
+}
+
 find_esp() {
 	local p
 	if [[ -n $ESP ]]; then
 		[[ -d $ESP/EFI ]] || die "ESP=$ESP from $CONF has no EFI directory (not mounted?)"
 		echo "$ESP"; return
 	fi
-	for p in /efi /boot/efi /boot; do
-		# -f: the same filesystem can be mounted several times on one mount point
-		if [[ $(findmnt -fno FSTYPE --mountpoint "$p" 2>/dev/null) == vfat && -d $p/EFI ]]; then
+	for p in "${ESP_PATHS[@]}"; do
+		# -d first: an automounted ESP (x-systemd.automount, or the units
+		# systemd-gpt-auto-generator makes for /efi and /boot) is mounted when
+		# something looks into it. Until then, and stacked under the vfat mount
+		# afterwards, findmnt lists an autofs entry for the mount point.
+		if [[ -d $p/EFI && -n $(esp_source "$p") ]]; then
 			echo "$p"; return
 		fi
 	done
@@ -306,6 +320,11 @@ cmd_setup() {
 	esp=$(find_esp)
 	# Fail before the loader is copied, not halfway through (sync checks again)
 	eac_cmdline >/dev/null
+	# The firmware entry needs the ESP's disk and partition: find them first too
+	src=$(esp_source "$esp")
+	if [[ -z $src && -z $(firmware_entry) ]]; then
+		die "no vfat filesystem mounted on $esp; can't find its disk for the firmware entry"
+	fi
 	cmd_sync_loader
 	cmd_sync
 	local num
@@ -313,7 +332,6 @@ cmd_setup() {
 	if [[ -n $num ]]; then
 		echo "Using the existing firmware boot entry $num"
 	else
-		src=$(findmnt -fno SOURCE --mountpoint "$esp")
 		disk=/dev/$(lsblk -no PKNAME "$src")
 		part=$(cat "/sys/class/block/${src##*/}/partition")
 		efibootmgr --quiet --create-only --disk "$disk" --part "$part" \

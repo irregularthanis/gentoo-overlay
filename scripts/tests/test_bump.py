@@ -300,6 +300,86 @@ class NvidiaPostinst(KernelPostinst):
         self.assertIn(f"Mount the ESP and run: cachyos-eac sync {kv}", out)
 
 
+class NvidiaPostrm(unittest.TestCase):
+    """The NVIDIA ebuild's pkg_postrm: it deletes the modules Portage leaves
+    (UNINSTALL_IGNORE), except a reinstall's and the running kernel's."""
+
+    def postrm(self, running=False, replaced_by="", root=""):
+        pn = NVIDIA.split("/")[1]
+        eb = newest_ebuild(NVIDIA)
+        pv = eb.stem[len(pn) + 1:]
+        kv = f"{pv.rsplit('_p', 1)[0]}-{pv.rsplit('_p', 1)[1]}-cachyos-eac"
+        eroot = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, eroot)
+        extra = eroot / "lib" / "modules" / kv / "extramodules"
+        extra.mkdir(parents=True)
+        for m in ("nvidia.ko.zst", "nvidia-uvm.ko.zst"):
+            (extra / m).touch()
+        stubs = KernelPostinst.STUBS + 'uname() { echo "${RUNNING_KV}"; }\n'
+        script = stubs + f'source "{eb}"\npkg_postrm\n'
+        env = {"PATH": "/usr/bin:/bin", "PV": pv, "P": f"{pn}-{pv}", "USE_FLAGS": "",
+               "REPLACED_BY_VERSION": replaced_by, "ROOT": root, "EROOT": str(eroot),
+               "RUNNING_KV": kv if running else "6.0.0-gentoo"}
+        out = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                             check=True).stdout
+        return out, kv, sorted(p.name for p in extra.glob("*")) if extra.exists() else None
+
+    def test_removes_the_modules_of_another_kernel(self):
+        out, _, left = self.postrm()
+        self.assertIn(left, (None, []))
+        self.assertNotIn("running kernel", out)
+
+    def test_keeps_the_running_kernels_modules(self):
+        """Modules loaded on demand later in this boot (nvidia_uvm for CUDA)
+        must still be there, as the kernel's pkg_postrm keeps its files."""
+        out, kv, left = self.postrm(running=True)
+        self.assertEqual(left, ["nvidia-uvm.ko.zst", "nvidia.ko.zst"])
+        self.assertIn(f"{kv} is the running kernel, so its NVIDIA modules", out)
+        self.assertIn(f"depmod -a {kv}", out)
+
+    def test_reinstall_keeps_the_modules(self):
+        _, _, left = self.postrm(replaced_by="7.3.9_p1")
+        self.assertEqual(left, ["nvidia-uvm.ko.zst", "nvidia.ko.zst"])
+
+    def test_other_root_removes_them_even_with_the_same_running_kernel(self):
+        """In another ROOT the running kernel isn't the one being removed."""
+        out, _, left = self.postrm(running=True, root="/mnt/x")
+        self.assertIn(left, (None, []))
+        self.assertNotIn("running kernel", out)
+
+
+class ToolsPrerm(unittest.TestCase):
+    """cachyos-eac-tools' pkg_prerm: removing the tools while the EAC entry is
+    set up leaves its firmware entry and ESP files, which only "cachyos-eac
+    remove" deletes."""
+
+    TOOLS = "app-admin/cachyos-eac-tools"
+
+    def prerm(self, setup=0, replaced_by="", root=""):
+        eb = newest_ebuild(self.TOOLS)
+        script = KernelPostinst.STUBS + f'source "{eb}"\npkg_prerm\n'
+        env = {"PATH": "/usr/bin:/bin", "USE_FLAGS": "systemd", "TOOL_SETUP": str(setup),
+               "REPLACED_BY_VERSION": replaced_by, "ROOT": root, "EROOT": root}
+        return subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True,
+                              check=True).stdout
+
+    def test_set_up_names_cachyos_eac_remove(self):
+        for setup in (0, 2):
+            with self.subTest(is_set_up=setup):
+                out = self.prerm(setup=setup)
+                self.assertIn("The EAC boot entry is still set up.", out)
+                self.assertIn("emerge -1 app-admin/cachyos-eac-tools && cachyos-eac remove", out)
+
+    def test_not_set_up_says_nothing(self):
+        self.assertEqual(self.prerm(setup=1), "")
+
+    def test_update_says_nothing(self):
+        self.assertEqual(self.prerm(replaced_by="0.14"), "")
+
+    def test_other_root_says_nothing(self):
+        self.assertEqual(self.prerm(root="/mnt/x"), "")
+
+
 class SdbootPostinst(unittest.TestCase):
     """The systemd-boot ebuild's pkg_postinst, with KernelPostinst's stubs."""
 
@@ -371,6 +451,20 @@ class KernelPrerm(unittest.TestCase):
     def test_without_another_kernel_asks_for_one(self):
         out, _ = self.prerm()
         self.assertIn("Run: cachyos-eac sync (after installing another EAC kernel)", out)
+
+    def test_without_another_kernel_names_cachyos_eac_remove(self):
+        """Removing the last EAC kernel may mean removing the whole setup:
+        cachyos-eac remove must run before cachyos-eac-tools goes."""
+        out, _ = self.prerm()
+        self.assertIn("unmerging app-admin/cachyos-eac-tools: cachyos-eac remove", out)
+        out, _ = self.prerm(setup=2)
+        self.assertIn("unmerging app-admin/cachyos-eac-tools: cachyos-eac remove", out)
+
+    def test_with_another_kernel_says_nothing_about_remove(self):
+        out, _ = self.prerm(others=("7.0.1-1-cachyos-eac",))
+        self.assertNotIn("cachyos-eac remove", out)
+        out, _ = self.prerm(setup=2, others=("7.0.1-1-cachyos-eac",))
+        self.assertNotIn("cachyos-eac remove", out)
 
     def test_esp_not_mounted_names_the_other_kernel(self):
         out, _ = self.prerm(setup=2, others=("7.0.1-1-cachyos-eac",))
@@ -894,8 +988,37 @@ class HealthChecks(OverlayCase):
         self.assertEqual(len(problems), 1, problems)
         self.assertTrue(problems[0].startswith(f"{NVIDIA}: "), problems)
         self.assertIn("-580xx-", problems[0])
-        # The kernel itself is bumped
-        self.assertIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+        # The kernel waits for its NVIDIA modules (its PDEPEND needs them), and
+        # the problem is reported once, by the NVIDIA package
+        self.assertNotIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
+
+    def test_kernel_waits_for_lagging_nvidia_modules(self):
+        """A kernel release only counts once its NVIDIA modules are on the
+        mirror too: added alone, the kernel's PDEPEND on the NVIDIA ebuild of
+        its version fails pkgcheck, and the bump opens no pull request."""
+        new_pv, new_ver = self.next_kernel()
+        present = {u for u in self.all_urls(new_pv) if "-580xx-" not in u}
+        present |= self.all_urls(self.current(KERNEL))
+        before = {cp: self.ebuilds(cp) for cp in (KERNEL, NVIDIA)}
+        problems = self.run_main(Mirror(self.built(self.packages(new_ver), 1), present=present))
+        self.assertEqual(problems, [])
+        self.assertEqual({cp: self.ebuilds(cp) for cp in (KERNEL, NVIDIA)}, before)
+        self.assertIn(f"{new_pv} waits for its NVIDIA modules on the mirror", bump.NOTES.get(KERNEL, []))
+        # Once they arrive, both are added in the same run
+        self.run_main(Mirror(self.packages(new_ver), present=self.all_urls(new_pv) | present))
+        for cp in (KERNEL, NVIDIA):
+            pn = cp.split("/")[1]
+            self.assertIn(f"{pn}-{new_pv}.ebuild", self.ebuilds(cp), cp)
+
+    def test_kernel_waiting_for_nvidia_is_one_problem_once_stuck(self):
+        new_pv, new_ver = self.next_kernel()
+        present = {u for u in self.all_urls(new_pv) if "-580xx-" not in u}
+        present |= self.all_urls(self.current(KERNEL))
+        problems = self.run_main(Mirror(self.built(self.packages(new_ver), bump.STUCK_DAYS + 2),
+                                        present=present))
+        self.assertEqual(len(problems), 1, problems)
+        self.assertTrue(problems[0].startswith(f"{NVIDIA}: "), problems)
+        self.assertNotIn(f"cachyos-eac-kernel-bin-{new_pv}.ebuild", self.ebuilds(KERNEL))
 
     def test_v3_file_gone_without_nvidia_generic_files_switches_neither(self):
         """The kernel never switches without its NVIDIA modules: both, or neither."""
